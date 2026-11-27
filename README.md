@@ -72,7 +72,7 @@ Language, keyboard and time zone follow your Mac unless you say otherwise (`loca
 
 ## The tools
 
-34 tools. Every one is marked read-only or destructive, so your AI app knows which to ask you about first.
+36 tools. Every one is marked read-only or destructive, so your AI app knows which to ask you about first.
 
 | Tool | What it does |
 |---|---|
@@ -99,6 +99,7 @@ Language, keyboard and time zone follow your Mac unless you say otherwise (`loca
 | `copy_to_guest` / `copy_from_guest` | Copies any file between your Mac and the VM: an installer in, a log or build out. |
 | `install_app` | Windows: installs an app silently from a file on your Mac or in the VM, with no windows to click through. It works out the silent switches for `.msi`, `.msix` and Inno Setup, NSIS and WiX Burn installers, and reports what Windows now lists as installed (name, version, publisher, folder, uninstall command), what the exit code means and, if it failed, the relevant part of the installer's log. |
 | `start_sandbox` / `end_sandbox` | Try anything and throw it away: `start_sandbox` snapshots the VM, `end_sandbox` rolls it back to exactly that point (or keeps the changes) and deletes the snapshot. `end_sandbox` can copy files out to your Mac first, so logs survive the rollback. Windows VMs (NVMe disk, GPU acceleration) can't be snapshotted while running, so they're restarted for it, which takes under a minute. |
+| `share_folder` / `unshare_folder` | Windows: shares a folder in the VM (`C:\Shared` by default) and mounts it on your Mac, in `/Volumes` under the VM's name, so big files move both ways at disk speed and show in Finder. |
 | `launch_app` | Windows: opens a program on the signed-in user's desktop, where you can see it and Claude can drive it. Use it to start the app you're testing. Says whether it started, exited straight away (with its exit code) or couldn't be found. |
 | `get_vm_ip` | The VM's IP addresses, to reach a server running inside it. |
 | `create_vm` | Makes a new VM ready to install from an ISO, in UTM's storage or a folder you choose (an external drive, say). `windows11` sets it up like UTM's own Windows wizard: TPM 2.0, UEFI, NVMe disk, 3D-capable display. **With a Windows ISO it installs hands-off:** a small setup disk holds an answer file that creates the account (`dev`, no password, unless you say otherwise), sets the language, keyboard and time zone (your Mac's unless you say otherwise) and skips every setup screen, then installs UTM's guest tools at first sign-in. With `start: true` it also starts the VM and presses the boot key, so `create_vm` then `wait_for_vm` until `agent` gives a ready Windows VM with no clicks. `gpu_3d` installs UTM's experimental 3D (DirectX) driver as well; `unattended: false` gives the by-hand install. |
@@ -131,6 +132,8 @@ The hands-off Windows install uses an `Autounattend.xml` answer file, the standa
 ## Privacy
 
 utm-mcp makes no network requests. It has no analytics or account. (UTM downloads its own guest tools the first time a Windows VM needs them.) Screenshots are written to a temporary file, read and deleted straight away, and text on screen is read on your Mac, not by an online service. Files only move between your Mac and a VM when you ask for it.
+
+`share_folder` uses Windows' own file sharing: a hidden local account in the VM with a new random password each time, a firewall rule that only lets in your Mac's side of the VM network, and macOS's own network-drive mounting, so the password is never on a command line or stored. `unshare_folder` removes all of it again.
 
 If you give a hands-off Windows install a password, it's stored in plain text in the answer file on the setup ISO in the VM's folder, which is how Windows Setup needs it. The default is no password.
 

@@ -85,6 +85,12 @@ accept licence terms (Windows, guest tools) without asking.
 - Test-harness trap: every mcp_call.py run is a NEW server, so its first find_text/wait_for_text
   pays the ~30 s Vision cold start (screenshot taken at t=0, result at t=30). The server now warms
   Vision in the background at launch; long-lived sessions don't see this.
+- UTM QEMU shared folders can't be scripted: AppleScript only sets "directory share mode"; the folder
+  is a sandboxed bookmark in UTM's prefs Registry (SharedDirectories) that only UTM's picker makes.
+  So share_folder goes VM -> Mac: SMB share + hidden local account (random password each call) +
+  firewall rule (TCP 445, LocalSubnet), mounted with NetFSMountURLSync (no password in argv; mounts
+  into /Volumes without root). Find mounts with getmntinfo/f_mntfromname: volumeURLForRemounting
+  is nil for these SMB mounts.
 - The FIRST Vision text recognition in a process takes ~30 s (measured 29 s, then 0.8 s): longer
   than the ~5 s boot prompt, so a cold server missed it and the VM fell to the UEFI shell (Ross saw
   it). startBootingFromCD warms Vision up before starting the VM, and if the firmware still falls
@@ -118,7 +124,11 @@ through the MCP, commit + tag, report, then wait for "carry on with step N".
   exit codes, missing program, 100 KB output, still-running (259), WPF window on the desktop; on a
   UAC-on VM normal = Medium (C:\Windows denied), elevated = High (allowed), no prompt.
   Also fixed cmd output encoding for both paths. NOTE: Windows 11 Dev has UAC OFF (EnableLUA 0).
-- Next: step 8 shared folder.
+- 0.12.0 step 8 share_folder/unshare_folder (2026-11-27). Live on Windows 11 Dev: both directions,
+  Unicode, 139 MB/s Mac->VM and 360 MB/s VM->Mac (500 MB, hash matched), remount, custom mount
+  point, non-empty mount point refused, unshare removes share/account/firewall and keeps files,
+  re-share after a VM restart clears the stale mount.
+- Next: step 9 linked clones.
 
 31 tools. Ross doesn't mind what happens to any VM, and anything may be installed in them
 (2026-11-27). 1.0 (signing, Homebrew tap, public repo) is approved but comes after the roadmap.

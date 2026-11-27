@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.11.1"
+let version = "0.12.0"
 let utm = UTM()
 
 /// --protect and --read-only, fixed for the life of the process so Claude can't change them.
@@ -418,6 +418,24 @@ let tools: [Tool] = [
         annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false)
     ),
     Tool(
+        name: "share_folder",
+        title: "Share folder",
+        description: "Windows guests: share a folder in the VM (C:\\Shared by default) and mount it on the Mac, so files move both ways at disk speed: much faster than copy_to_guest/copy_from_guest for big files, and visible in Finder. Uses Windows' own file sharing, to a hidden account with a fresh random password, reachable only from the Mac's side of the VM network. Mounted in /Volumes under the VM's name unless mount_point says otherwise. Run it again after the VM restarts to remount. unshare_folder undoes it.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "guest_folder": .object(["type": "string", "description": "The folder in the VM to share, made if needed. Defaults to C:\\Shared."]),
+            "mount_point": .object(["type": "string", "description": "An empty or new folder on the Mac to mount it at. Defaults to /Volumes/<VM name>."]),
+        ], required: ["vm"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false)
+    ),
+    Tool(
+        name: "unshare_folder",
+        title: "Unshare folder",
+        description: "Unmount a VM's shared folder from the Mac and stop sharing it in the VM (removing the share account and firewall rule). The folder and its files stay in the VM.",
+        inputSchema: schema(["vm": vmArgument()], required: ["vm"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false)
+    ),
+    Tool(
         name: "launch_app",
         title: "Launch app on desktop",
         description: "Windows guests: start a program on the signed-in user's desktop, where it's visible and can be driven with screenshot_vm, click and type_text (run_command can't do this; it runs as SYSTEM in the background). Returns once it has started. Windows doesn't let it take keyboard focus, so click its window (screenshot_vm shows where) before type_text or press_keys. Needs someone signed in and the guest agent.",
@@ -588,6 +606,24 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
                                         guestPath: isGuestPath ? installer : nil,
                                         kind: kind, arguments: arguments, timeout: timeout, in: vm)
         return text(describe(report, vm: vm), isError: !report.succeeded)
+
+    case "share_folder":
+        let vm = try requireVM(params.arguments)
+        let folder = params.arguments?["guest_folder"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? "C:\\Shared"
+        let shared = try utm.shareFolder(vm, guestFolder: folder, mountPoint: try optionalHostPath(params.arguments, "mount_point"))
+        return text("Shared \(shared.guestFolder) in \(vm.name) and mounted it on the Mac at \(shared.mountPoint) (smb://\(shared.address)/\(shared.shareName)). Files put in either place appear in the other. It stays mounted until the VM stops or restarts: share_folder again then. unshare_folder undoes it.")
+
+    case "unshare_folder":
+        let vm = try requireVM(params.arguments)
+        let done = try utm.unshareFolder(vm)
+        var lines: [String] = []
+        lines.append(done.unmounted.map { "Unmounted \($0) on the Mac." } ?? "It wasn't mounted on the Mac.")
+        if let guest = done.guest {
+            lines.append(guest.hasPrefix("unshared") ? "Stopped sharing \(guest.dropFirst("unshared ".count)) in \(vm.name); its files are still there." : "Nothing was shared in \(vm.name).")
+        } else {
+            lines.append("\(vm.name)'s guest agent isn't answering, so the share in the VM is still set up: unshare_folder again when it's running.")
+        }
+        return text(lines.joined(separator: " "))
 
     case "start_sandbox":
         let vm = try requireVM(params.arguments)

@@ -23,7 +23,7 @@ commit, then move on. Order agreed with Ross on 2026-11-27.
 6. ✅ 0.10.0 **Sandbox runs and install_app** — snapshot, install an .msi/.exe/.msix silently, run, collect
    results and logs, roll back.
 7. ✅ 0.11.0 **Run as the signed-in user** with output captured (run_command as_user, elevated).
-8. ✅ **Shared folder** — a Mac folder visible inside the VM.
+8. ✅ 0.12.0 **Shared folder** — share_folder: a VM folder shared over SMB and mounted on the Mac (UTM's own Mac-folder sharing for QEMU can't be scripted: it's a sandboxed bookmark only UTM can make from its folder picker).
 9. 🟡 **Fast disposable copies** — linked clones on qcow2 backing files.
 10. 🟡 **Linux from cloud images** — Ubuntu Arm cloud image + cloud-init, ready in about a minute;
     also the first live test of the Linux guest agent path.
