@@ -79,6 +79,17 @@ public struct UTM: Sendable {
         _ = try runner.run(tell(vm, "stop vm by \(method.rawValue)"))
     }
 
+    /// Polls until the VM reaches `status` or `timeout` seconds pass. Returns the VM as last seen.
+    public func wait(for vm: VirtualMachine, status: String, timeout: TimeInterval, every interval: TimeInterval = 2) throws -> VirtualMachine {
+        let deadline = Date().addingTimeInterval(timeout)
+        var current = try find(vm.id)
+        while current.status != status && Date() < deadline {
+            Thread.sleep(forTimeInterval: interval)
+            current = try find(vm.id)
+        }
+        return current
+    }
+
     public func suspend(_ vm: VirtualMachine) throws {
         _ = try runner.run(tell(vm, "suspend vm"))
     }

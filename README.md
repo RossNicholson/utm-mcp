@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Let Claude Code drive your UTM virtual machines.</strong><br>
-  A small MCP server for the Mac. Ask Claude to start a VM, look at its screen, shut it down or pause it, and it does it through <a href="https://mac.getutm.app">UTM</a>'s own commands. A single native binary with no window of its own: UTM is still the app you see.
+  A small MCP server for the Mac. Ask Claude to start a VM, look at its screen, snapshot it before a risky change and roll it back after, and it does it through <a href="https://mac.getutm.app">UTM</a>'s own commands. A single native binary with no window of its own: UTM is still the app you see.
 </p>
 
 <p align="center">
@@ -52,13 +52,21 @@ Any app that speaks MCP over stdio can use it the same way: Claude Desktop, Curs
 |---|---|
 | `list_vms` | Every VM in UTM with its name, UUID, status (stopped, started, paused…) and backend (QEMU or Apple). |
 | `start_vm` | Starts a VM, or resumes a suspended one. |
-| `stop_vm` | Shuts a VM down. `request` (the default) asks the guest to shut down cleanly; `force` and `kill` stop it straight away and can lose unsaved work, so they're marked destructive and your AI app asks you first. |
+| `stop_vm` | Shuts a VM down and waits until it has stopped (up to 90 seconds by default). `request` (the default) asks the guest to shut down cleanly; `force` and `kill` stop it straight away and can lose unsaved work. Marked destructive, so your AI app asks you first. |
 | `suspend_vm` | Pauses a VM in memory. `start_vm` resumes it. |
 | `screenshot_vm` | Returns a PNG of the VM's screen, so Claude can see what's on it. QEMU VMs don't need their window open. |
+| `list_snapshots` | A VM's snapshots, oldest first, with when each was taken, its size, and whether it holds the running machine or just the disks. |
+| `create_snapshot` | Saves the VM's current state under a name, e.g. *"Before installing Visual Studio"*. |
+| `restore_snapshot` | Rolls the VM back to a snapshot. Anything since that isn't in another snapshot is lost, so it's marked destructive. |
+| `rename_snapshot` | Gives a snapshot a new name. |
+| `overwrite_snapshot` | Replaces a snapshot with the VM's current state, keeping its name: handy for updating a "clean baseline". Destructive. |
+| `delete_snapshot` | Deletes a snapshot and its data. Destructive. |
 
-VMs can be named by name (any capitalisation) or UUID. If a name doesn't match, the error lists the VMs that do exist.
+VMs and snapshots can be named by name (any capitalisation) or UUID. If a name doesn't match, the error lists the ones that do exist.
 
-**Coming next:** snapshots, typing and clicking inside a VM, running commands and copying files in the guest, and creating new VMs, including Windows 11 with UTM's guest tools.
+**Snapshots and 3D graphics:** UTM can't snapshot a running VM that uses GPU acceleration (for example Windows with the experimental DirectX driver). Stop it first; `create_snapshot` says so if you forget. Snapshots of a stopped VM hold only its disks, so restoring one boots the VM rather than resuming it.
+
+**Coming next:** typing and clicking inside a VM, running commands and copying files in the guest, and creating new VMs, including Windows 11 with UTM's guest tools.
 
 ## How it works
 
