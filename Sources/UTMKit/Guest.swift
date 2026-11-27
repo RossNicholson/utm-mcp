@@ -390,7 +390,7 @@ extension UTM {
                 Unregister-ScheduledTask -TaskName $name -Confirm:$false
             }
             if (-not $finished) { "Started in $user's session." }
-            elseif ($result -eq 0) { "Ran in $user's session and exited with code 0 within 3 seconds. Some programs (notepad.exe on Windows 11, Store apps) hand over to an app that stays open, so its window may well be there: screenshot_vm or find_text shows it." }
+            elseif ($result -eq 0) { "Ran in $user's session and exited with code 0 within 3 seconds. Some programs (notepad.exe on Windows 11, Store apps) hand over to an app that stays open, so its window may well be there: screenshot or find_text shows it." }
             elseif (\(isExplorer ? "$true" : "$false") -and $result -eq 1) { "Opened in $user's session (explorer.exe hands documents, folders and ms-settings:/URLs to the desktop that's already running, then exits with 1)." }
             elseif ($result -lt 2147483648) { [Console]::Error.WriteLine("It started in $user's session but exited straight away with code $result."); exit 1 }
             else {
@@ -406,4 +406,16 @@ extension UTM {
         try run(Self.launchScript(program: program, arguments: arguments, workingDirectory: workingDirectory, elevated: elevated),
                 shell: .powershell, timeout: 60, in: vm)
     }
+}
+
+/// One argument quoted for a Windows command line (the rules CommandLineToArgvW reads).
+public func windowsQuoted(_ argument: String) -> String {
+    if !argument.isEmpty && !argument.contains(where: { " \t\"".contains($0) }) { return argument }
+    var out = "\"", slashes = 0
+    for c in argument {
+        if c == "\\" { slashes += 1; continue }
+        if c == "\"" { out += String(repeating: "\\", count: slashes * 2 + 1) + "\"" } else { out += String(repeating: "\\", count: slashes) + String(c) }
+        slashes = 0
+    }
+    return out + String(repeating: "\\", count: slashes * 2) + "\""
 }

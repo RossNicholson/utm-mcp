@@ -74,7 +74,7 @@ func screen(_ items: [(String, CGFloat, CGFloat, CGFloat)]) -> Data {
 
 @Test func readOnlyAllowsTheLookingTextTools() {
     #expect(Policy(readOnly: true).offers("find_text"))
-    #expect(Policy(readOnly: true).offers("wait_for_text"))
+    #expect(Policy(readOnly: true).offers("find_text"))
     #expect(!Policy(readOnly: true).offers("click"))
 }
 
@@ -93,4 +93,13 @@ func screen(_ items: [(String, CGFloat, CGFloat, CGFloat)]) -> Data {
     #expect(ok.count == 1)
     #expect(ok.first?.text == "oK" || ok.first?.text == "OK")
     #expect(try ScreenReader.read(png: png, query: "Version 26H2").count == 1)
+}
+
+@Test func closeMatchesAllowAFewMisreadLetters() {
+    let line = "Regydle Bin  Learn about"
+    let hits = ScreenReader.closeRanges(of: "Recycle Bin", in: line)
+    #expect(hits.map { String(line[$0]) } == ["Regydle Bin"])
+    #expect(ScreenReader.closeRanges(of: "Cancel", in: "Install now").isEmpty)
+    #expect(ScreenReader.closeRanges(of: "OK", in: "On").isEmpty)  // too short to guess
+    #expect(ScreenReader.editDistance(Array("kitten"), Array("sitting")) == 3)
 }

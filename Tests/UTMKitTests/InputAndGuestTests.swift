@@ -284,3 +284,11 @@ final class GuestFilesRunner: ScriptRunner, @unchecked Sendable {
     registry.forget(vm: vm)
     #expect(registry.take(vm: vm, pid: 2) == nil && registry.take(vm: vm, pid: 3) == nil)
 }
+
+@Test func windowsArgumentsAreQuoted() {
+    #expect(windowsQuoted("/S") == "/S")
+    #expect(windowsQuoted("C:\\Program Files\\App") == "\"C:\\Program Files\\App\"")
+    #expect(windowsQuoted("") == "\"\"")
+    #expect(windowsQuoted("say \"hi\"") == "\"say \\\"hi\\\"\"")
+    #expect(windowsQuoted("C:\\dir with space\\") == "\"C:\\dir with space\\\\\"")
+}

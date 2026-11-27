@@ -24,10 +24,10 @@ let scratch = VirtualMachine(id: "11111111-2222-3333-4444-555555555555", name: "
 
 @Test func protectedVMCanBeLookedAtNotChanged() throws {
     let policy = Policy(protected: ["Windows 11 Dev"])
-    for tool in ["screenshot_vm", "list_snapshots", "read_guest_file", "copy_from_guest", "start_vm", "create_snapshot", "clone_vm"] {
+    for tool in ["screenshot", "list_snapshots", "read_guest_file", "copy_from_guest", "start_vm", "create_snapshot", "clone_vm"] {
         try policy.check(tool, on: dev)
     }
-    for tool in ["stop_vm", "suspend_vm", "restore_snapshot", "delete_snapshot", "overwrite_snapshot", "delete_vm",
+    for tool in ["stop_vm", "restore_snapshot", "delete_snapshot", "overwrite_snapshot", "delete_vm",
                  "configure_vm", "set_iso", "type_text", "press_keys", "click", "run_command", "write_guest_file",
                  "copy_to_guest", "launch_app", "install_guest_tools", "rename_snapshot"] {
         #expect(throws: ScriptError.self, "\(tool) should be refused") { try policy.check(tool, on: dev) }
@@ -38,7 +38,7 @@ let scratch = VirtualMachine(id: "11111111-2222-3333-4444-555555555555", name: "
 
 @Test func readOnlyOffersOnlyLookingTools() throws {
     let policy = Policy(readOnly: true)
-    #expect(policy.offers("screenshot_vm"))
+    #expect(policy.offers("screenshot"))
     #expect(!policy.offers("create_vm"))
     #expect(!policy.offers("start_vm"))
     #expect(throws: ScriptError.self) { try policy.check("create_vm", on: nil) }

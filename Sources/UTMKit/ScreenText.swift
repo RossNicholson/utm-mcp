@@ -17,11 +17,14 @@ public struct TextOnScreen: Codable, Equatable, Sendable {
     public var centerX: Int { x + width / 2 }
     public var centerY: Int { y + height / 2 }
     public let confidence: Double
+    /// True when no exact match was found and this is a close one (a letter or two misread).
+    public var approximate: Bool?
 
-    public init(text: String, line: String, x: Int, y: Int, width: Int, height: Int, confidence: Double) {
+    public init(text: String, line: String, x: Int, y: Int, width: Int, height: Int, confidence: Double, approximate: Bool? = nil) {
         self.text = text; self.line = line
         self.x = x; self.y = y; self.width = width; self.height = height
         self.confidence = confidence
+        self.approximate = approximate
     }
 
     enum CodingKeys: String, CodingKey { case text, line, x, y, width, height, centerX, centerY, confidence }
@@ -80,6 +83,7 @@ public enum ScreenReader {
         }
 
         var found: [TextOnScreen] = []
+        var near: [TextOnScreen] = []
         for observation in request.results ?? [] {
             guard let candidate = observation.topCandidates(1).first else { continue }
             let raw = candidate.string
@@ -90,6 +94,16 @@ public enum ScreenReader {
                 found.append(TextOnScreen(text: line, line: line, x: x, y: y, width: w, height: h, confidence: Double(candidate.confidence)))
                 continue
             }
+            func add(_ range: Range<String.Index>, to list: inout [TextOnScreen], approximate: Bool?) {
+                let start = line.distance(from: line.startIndex, to: range.lowerBound), length = line.distance(from: range.lowerBound, to: range.upperBound)
+                let rawStart = raw.index(raw.startIndex, offsetBy: start)
+                let rawRange = rawStart ..< raw.index(rawStart, offsetBy: length)
+                let box = (try? candidate.boundingBox(for: rawRange))??.boundingBox ?? observation.boundingBox
+                let (x, y, w, h) = pixels(box)
+                list.append(TextOnScreen(text: String(line[range]), line: line, x: x, y: y, width: w, height: h,
+                                         confidence: Double(candidate.confidence), approximate: approximate))
+            }
+            for range in closeRanges(of: query, in: line) { add(range, to: &near, approximate: true) }
             for range in ranges(of: query, in: line) {
                 let start = line.distance(from: line.startIndex, to: range.lowerBound), length = line.distance(from: range.lowerBound, to: range.upperBound)
                 let rawStart = raw.index(raw.startIndex, offsetBy: start)
@@ -99,6 +113,9 @@ public enum ScreenReader {
                 found.append(TextOnScreen(text: String(line[range]), line: line, x: x, y: y, width: w, height: h, confidence: Double(candidate.confidence)))
             }
         }
+        // Small text over a picture is easily misread by a letter or two: with no exact match,
+        // the close ones are returned, marked approximate.
+        if found.isEmpty, query != nil { found = near }
         return found.sorted { abs($0.y - $1.y) > max($0.height, $1.height) / 2 ? $0.y < $1.y : $0.x < $1.x }
     }
 
@@ -117,6 +134,47 @@ public enum ScreenReader {
             let upper = line.index(lower, offsetBy: haystack.distance(from: r.lowerBound, to: r.upperBound))
             return lower ..< upper
         }
+    }
+
+    /// Runs of words in `line` that read as `query` with at most about one character in five
+    /// wrong (and never more than 3), ignoring case and accents. Only queries of 4+ letters.
+    static func closeRanges(of query: String, in line: String) -> [Range<String.Index>] {
+        let target = Array(normalized(query))
+        let wordCount = query.split(whereSeparator: \.isWhitespace).count
+        guard target.count >= 4, wordCount > 0 else { return [] }
+        let allowed = min(3, max(1, target.count / 5))
+        var words: [Range<String.Index>] = []
+        var index = line.startIndex
+        while index < line.endIndex {
+            if line[index].isWhitespace { index = line.index(after: index); continue }
+            var end = index
+            while end < line.endIndex && !line[end].isWhitespace { end = line.index(after: end) }
+            words.append(index ..< end)
+            index = end
+        }
+        guard words.count >= wordCount else { return [] }
+        var out: [Range<String.Index>] = []
+        for first in 0 ... words.count - wordCount {
+            let range = words[first].lowerBound ..< words[first + wordCount - 1].upperBound
+            let candidate = Array(normalized(String(line[range])))
+            if abs(candidate.count - target.count) <= allowed && editDistance(candidate, target) <= allowed { out.append(range) }
+        }
+        return out
+    }
+
+    static func editDistance(_ a: [Character], _ b: [Character]) -> Int {
+        if a.isEmpty { return b.count }
+        var row = Array(0...b.count)
+        for i in 1...a.count {
+            var previous = row[0]
+            row[0] = i
+            for j in stride(from: 1, through: b.count, by: 1) {
+                let old = row[j]
+                row[j] = min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] == b[j - 1] ? 0 : 1))
+                previous = old
+            }
+        }
+        return row[b.count]
     }
 
     /// Cyrillic and Greek letters that look like Latin ones, as the Latin letter.

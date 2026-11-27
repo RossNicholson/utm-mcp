@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.17.0"
+let version = "0.18.0"
 let utm = UTM()
 
 if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {
@@ -91,12 +91,12 @@ let tools: [Tool] = [
     Tool(
         name: "stop_vm",
         title: "Stop VM",
-        description: "Shut down a running VM and wait until it has stopped. method 'request' (default) asks the guest OS to shut down cleanly. 'force' stops it immediately and 'kill' ends the emulator; both can lose unsaved work in the guest.",
+        description: "Shut down a running VM and wait until it has stopped. method 'request' (default) asks the guest OS to shut down cleanly. 'force' stops it immediately and 'kill' ends the emulator; both can lose unsaved work in the guest. 'suspend' instead pauses it in memory, nothing lost; start_vm resumes it.",
         inputSchema: schema([
             "vm": vmArgument(),
             "method": .object([
                 "type": "string",
-                "enum": .array(StopMethod.allCases.map { .string($0.rawValue) }),
+                "enum": .array((StopMethod.allCases.map(\.rawValue) + ["suspend"]).map { .string($0) }),
                 "description": "How to stop the VM. Defaults to request.",
             ]),
             "wait_seconds": .object([
@@ -109,14 +109,7 @@ let tools: [Tool] = [
         annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false)
     ),
     Tool(
-        name: "suspend_vm",
-        title: "Suspend VM",
-        description: "Pause a running VM in memory. Resume it with start_vm.",
-        inputSchema: schema(["vm": vmArgument()], required: ["vm"]),
-        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false)
-    ),
-    Tool(
-        name: "screenshot_vm",
+        name: "screenshot",
         title: "Screenshot VM",
         description: "Return a PNG of a running VM's main display, so you can see what is on its screen. It taps Ctrl first so a display the guest turned off for being idle wakes up (set wake false to skip that). QEMU VMs don't need their window open; Apple-backend VMs do.",
         inputSchema: schema([
@@ -128,24 +121,14 @@ let tools: [Tool] = [
     Tool(
         name: "find_text",
         title: "Find text on screen",
-        description: "Read the text on a running VM's screen (with the Mac's own text recognition, offline) and say where it is, in the pixel coordinates click takes. With text, returns each place it appears (case and accents ignored) with its box and centre; without, every line of text on screen. Cheaper than a screenshot when you only need to know what it says or where a button is. Tiny or stylised text can be misread: take a screenshot_vm when it matters.",
+        description: "Read the text on a running VM's screen (with the Mac's own text recognition, offline) and say where it is, in the pixel coordinates click takes. With text, returns each place it appears (case and accents ignored) with its box and centre; without, every line of text on screen. Cheaper than a screenshot when you only need to know what it says or where a button is. With wait_seconds it keeps looking (every 2 s) until the text appears, e.g. an installer's 'Finish', or with gone true until it disappears ('Please wait'). Tiny or stylised text can be misread: take a screenshot when it matters.",
         inputSchema: schema([
             "vm": vmArgument(),
             "text": .object(["type": "string", "description": "Words to look for. Leave out to list all text on screen."]),
+            "wait_seconds": .object(["type": "integer", "minimum": 0, "maximum": 1800, "description": "With text: keep looking this long for it to appear (or go). Defaults to 0, one look."]),
+            "gone": .object(["type": "boolean", "description": "With wait_seconds: wait until the text is no longer on screen instead. Defaults to false."]),
             "wake": .object(["type": "boolean", "description": "Tap Ctrl first to wake an idle display. Defaults to true (false for a protected VM, which gets no input)."]),
         ], required: ["vm"]),
-        annotations: .init(readOnlyHint: true, openWorldHint: false)
-    ),
-    Tool(
-        name: "wait_for_text",
-        title: "Wait for text on screen",
-        description: "Wait until words appear on a VM's screen, e.g. an installer's 'Finish' or 'Completed', or with gone true until they disappear (a 'Please wait'). Looks every 2 seconds. Returns where the text is when it appears, so click can follow straight away.",
-        inputSchema: schema([
-            "vm": vmArgument(),
-            "text": .object(["type": "string", "description": "Words to wait for. Case and accents don't matter."]),
-            "gone": .object(["type": "boolean", "description": "Wait until the text is no longer on screen instead. Defaults to false."]),
-            "timeout_seconds": .object(["type": "integer", "minimum": 1, "maximum": 1800, "description": "Longest to wait. Defaults to 300."]),
-        ], required: ["vm", "text"]),
         annotations: .init(readOnlyHint: true, openWorldHint: false)
     ),
     Tool(
@@ -200,7 +183,7 @@ let tools: [Tool] = [
     Tool(
         name: "type_text",
         title: "Type text",
-        description: "Type text into the VM as if on its keyboard, into whatever has focus. Newlines press Enter and tabs press Tab. Set layout to the guest's keyboard layout (us or gb) so symbols like \" @ # \\ come out right. Only characters on that layout's keys work; for anything else write a file with write_guest_file. Take a screenshot_vm afterwards to check.",
+        description: "Type text into the VM as if on its keyboard, into whatever has focus. Newlines press Enter and tabs press Tab. Set layout to the guest's keyboard layout (us or gb) so symbols like \" @ # \\ come out right. Only characters on that layout's keys work; for anything else write a file with write_guest_file. Take a screenshot afterwards to check.",
         inputSchema: schema([
             "vm": vmArgument(),
             "text": .object(["type": "string", "description": "The text to type."]),
@@ -229,7 +212,7 @@ let tools: [Tool] = [
     Tool(
         name: "click",
         title: "Click",
-        description: "Click the mouse on the VM's screen: at x and y, in the pixel coordinates of screenshot_vm's image (its size is given with each screenshot), or on text, which finds the words on screen (like find_text) and clicks their middle. If the text appears more than once, the matches are listed for you to pick one with match (whole-line matches, like a button's label, are picked by themselves). count 2 double-clicks.",
+        description: "Click the mouse on the VM's screen: at x and y, in the pixel coordinates of screenshot's image (its size is given with each screenshot), or on text, which finds the words on screen (like find_text) and clicks their middle. If the text appears more than once, the matches are listed for you to pick one with match (whole-line matches, like a button's label, are picked by themselves). count 2 double-clicks.",
         inputSchema: schema([
             "vm": vmArgument(),
             "text": .object(["type": "string", "description": "Words on screen to click, e.g. a button's label, instead of x and y. Case and accents don't matter."]),
@@ -268,13 +251,13 @@ let tools: [Tool] = [
     Tool(
         name: "check_command",
         title: "Check command",
-        description: "Get the result of a run_command that was still running, by its pid. Waits up to wait_seconds for it to finish. Once a finished result has been returned, the guest forgets the pid.",
+        description: "Get the result of a run_command (or install_app) that was still running, by its pid. Waits up to wait_seconds for it to finish; the command itself keeps going either way. Once a finished result has been returned, the guest forgets the pid, so ask once.",
         inputSchema: schema([
             "vm": vmArgument(),
             "pid": .object(["type": "integer", "description": "The pid run_command gave."]),
             "wait_seconds": .object(["type": "integer", "minimum": 0, "maximum": 1800, "description": "How long to wait. Defaults to 60."]),
         ], required: ["vm", "pid"]),
-        annotations: .init(readOnlyHint: true, openWorldHint: false)
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
     ),
     Tool(
         name: "read_guest_file",
@@ -328,27 +311,28 @@ let tools: [Tool] = [
         inputSchema: schema([
             "vm": vmArgument(),
             "until": .object(["type": "string", "enum": .array(WaitTarget.allCases.map { .string($0.rawValue) }), "description": "What to wait for."]),
-            "timeout_seconds": .object(["type": "integer", "minimum": 1, "maximum": 1800, "description": "Longest to wait. Defaults to 300."]),
+            "wait_seconds": .object(["type": "integer", "minimum": 1, "maximum": 1800, "description": "Longest to wait. Defaults to 300. Giving up changes nothing in the VM: wait again."]),
         ], required: ["vm", "until"]),
         annotations: .init(readOnlyHint: true, openWorldHint: false)
     ),
     Tool(
-        name: "get_vm_ip",
-        title: "Get VM IP addresses",
-        description: "The VM's IP addresses, IPv4 first, from its guest agent. Use them to reach a server running in the guest from the Mac.",
+        name: "get_vm",
+        title: "Get VM details",
+        description: "Everything about one VM, to check before acting on it: status, guest OS and the shell run_command should use, architecture, memory, CPU cores, disks (interface, size, file), what's in its removable drives, display and network, where its bundle is, its notes, whether the guest agent answers and its IP addresses (to reach a server in the guest from the Mac), how many snapshots it has, whether a sandbox is open, where share_folder has it mounted, and whether it's protected.",
         inputSchema: schema(["vm": vmArgument()], required: ["vm"]),
         annotations: .init(readOnlyHint: true, openWorldHint: false)
     ),
+
     Tool(
         name: "create_vm",
         title: "Create VM",
-        description: "Create a new QEMU VM in UTM, ready to install from an ISO. os windows11 sets it up like UTM's Windows wizard (TPM 2.0, UEFI, NVMe disk, local-time clock, 3D-capable display). With a Windows ISO it installs hands-off by default: an answer file creates the account (username, default dev, no password unless given), sets the language, keyboard and time zone (the Mac's, unless given), skips every setup screen, and at first sign-in installs UTM's guest tools so run_command and the file tools work. With start true it also starts the VM and presses the boot key; then wait_for_vm until agent (timeout 1800; the install takes about 15-30 minutes) and it's ready. unattended false mounts the guest tools for a by-hand install instead (press_keys enter at 'Press any key to boot from CD or DVD', then drive the installer with screenshot_vm, click and type_text). linux uses a VirtIO disk and display; other is a plain disk.",
+        description: "Create a new QEMU VM in UTM. os ubuntu: a ready-made Ubuntu cloud image, set up and running in about a minute (account, SSH keys, packages, guest agent). os windows11: set up like UTM's Windows wizard (TPM, UEFI, NVMe, 3D-capable display); with a Windows ISO it installs hands-off by default (account, language, keyboard, time zone, guest tools) and with start true it boots the installer: then wait_for_vm until agent, wait_seconds 1800 (15-30 minutes). os linux_iso: VirtIO disk and display, to install from any Linux ISO by hand. other: a plain VM. cloud_image instead of os: any other Arm64 cloud image with cloud-init.",
         inputSchema: schema([
             "name": .object(["type": "string", "description": "Name for the VM."]),
             "os": .object([
                 "type": "string",
-                "enum": .array((["ubuntu"] + GuestOS.allCases.map(\.rawValue)).map { .string($0) }),
-                "description": "ubuntu (a ready-made Ubuntu cloud image, set up in about a minute), windows11, linux (install from an ISO) or other.",
+                "enum": .array(["ubuntu", "windows11", "linux_iso", "other"].map { .string($0) }),
+                "description": "What goes in it (see above). Not needed with cloud_image.",
             ]),
             "release": .object(["type": "string", "enum": .array(CloudRelease.allCases.map { .string($0.rawValue) }), "description": "ubuntu: which LTS release. Defaults to 24.04."]),
             "cloud_image": .object(["type": "string", "description": "Instead of os ubuntu: path on the Mac of another distribution's Arm64 cloud image (qcow2 or raw, with cloud-init), e.g. Debian's genericcloud image."]),
@@ -358,7 +342,7 @@ let tools: [Tool] = [
             "memory_mb": .object(["type": "integer", "minimum": 512, "description": "RAM in MiB. Defaults to 8192 for windows11, 4096 otherwise."]),
             "cpu_cores": .object(["type": "integer", "minimum": 1, "maximum": 64, "description": "CPU cores. Defaults to 4."]),
             "disk_gb": .object(["type": "integer", "minimum": 1, "description": "Disk size in GiB; the file only grows as it's used. Defaults to 128 for windows11, 64 otherwise."]),
-            "architecture": .object(["type": "string", "description": "QEMU architecture. Defaults to aarch64 (native and fast on Apple silicon); x86_64 is emulated and slow."]),
+            "architecture": .object(["type": "string", "enum": .array(["aarch64", "x86_64"].map { .string($0) }), "description": "QEMU architecture. Defaults to aarch64 (native and fast on Apple silicon); x86_64 is emulated and slow."]),
             "folder": .object(["type": "string", "description": "Folder on the Mac to keep the VM in, e.g. an external drive. Omit to use UTM's own storage."]),
             "start": .object(["type": "boolean", "description": "Start the VM straight away (and, for a Windows ISO, press the boot-from-CD key). ubuntu/cloud_image: also waits until it's set up. Defaults to true for ubuntu/cloud_image, false otherwise."]),
             "unattended": .object(["type": "boolean", "description": "windows11 with an ISO: install hands-off. Defaults to true."]),
@@ -369,13 +353,13 @@ let tools: [Tool] = [
             "time_zone": .object(["type": "string", "description": "Hands-off Windows: Windows time zone name, e.g. GMT Standard Time. Defaults to the Mac's."]),
             "edition": .object(["type": "string", "description": "Hands-off Windows: edition name in the ISO. Defaults to Windows 11 Pro."]),
             "gpu_3d": .object(["type": "boolean", "description": "Hands-off Windows: also install UTM's experimental VirtIO GPU 3D driver (hardware 3D, can glitch). Defaults to false (the stable display-only driver)."]),
-        ], required: ["name", "os"]),
+        ], required: ["name"]),
         annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true)
     ),
     Tool(
         name: "clone_vm",
         title: "Clone VM",
-        description: "Copy a stopped VM, disks and snapshots included, under a new name with its own UUID and MAC address. By default the copy goes next to the original: on an APFS drive (the Mac's own, and most Mac-formatted drives) that's an instant clone that shares unchanged data with the original, so even a big VM copies in seconds and uses almost no space until the copy changes, which makes throwaway copies cheap (delete_vm when done). The copy doesn't depend on the original afterwards. A folder on another drive means a full copy (checked against free space first). Removable media (ISOs) aren't carried over. A Windows copy keeps the original's computer name.",
+        description: "Copy a stopped VM, disks and snapshots included, under a new name with its own UUID and MAC address. By default the copy goes next to the original: on an APFS drive (the Mac's own, and most Mac-formatted drives) that's an instant clone that shares unchanged data with the original, so even a big VM copies in seconds and uses almost no space until the copy changes, which makes throwaway copies cheap (delete_vm when done). The copy doesn't depend on the original afterwards. A folder on another drive means a full copy (checked against free space first). Removable media (ISOs) aren't carried over. A Windows copy keeps the original's computer name (rename it in Windows if both run on the network). To try something and undo it on the same VM, start_sandbox is simpler.",
         inputSchema: schema([
             "vm": vmArgument(),
             "name": .object(["type": "string", "description": "Name for the copy."]),
@@ -434,7 +418,7 @@ let tools: [Tool] = [
                 "enum": .array(InstallerKind.allCases.filter { $0 != .exe }.map { .string($0.rawValue) }),
                 "description": "What made the installer. Defaults to auto, which works it out from the file.",
             ]),
-            "arguments": .object(["type": "string", "description": "For an .exe, its command-line switches, replacing the silent ones utm-mcp would use. For an .msi, extra properties added after /qn, e.g. INSTALLDIR=\"C:\\Apps\\Foo\" ADDLOCAL=ALL."]),
+            "arguments": .object(["anyOf": .array([.object(["type": "string"]), .object(["type": "array", "items": .object(["type": "string"])])]), "description": "A string, or an array of arguments (quoted for you). For an .exe, its command-line switches, replacing the silent ones utm-mcp would use. For an .msi, extra properties added after /qn, e.g. INSTALLDIR=\"C:\\Apps\\Foo\" ADDLOCAL=ALL."]),
             "timeout_seconds": .object(["type": "integer", "minimum": 30, "maximum": 3600, "description": "How long the installer may take before it's stopped (an installer that never finishes is usually waiting for a click nobody can see). Defaults to 900."]),
         ], required: ["vm", "installer"]),
         annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
@@ -442,7 +426,7 @@ let tools: [Tool] = [
     Tool(
         name: "start_sandbox",
         title: "Start sandbox",
-        description: "Snapshot a VM so that everything done afterwards (install_app, run_command, clicks, settings changes) can be thrown away with end_sandbox. A running VM is saved with its running state where UTM allows it, so rolling back puts it back exactly as it was. UTM can't do that with GPU acceleration or an NVMe disk (every Windows 11 VM from create_vm or UTM's wizard has both), so such a VM is shut down, snapshotted and started again, waiting for its guest agent (usually under a minute), and rolling back restarts it the same way. One sandbox per VM at a time.",
+        description: "Snapshot a VM so that everything done afterwards (install_app, run_command, clicks, settings changes) can be thrown away with end_sandbox. A running VM is saved with its running state where UTM allows it, so rolling back puts it back exactly as it was. UTM can't do that with GPU acceleration or an NVMe disk (every Windows 11 VM from create_vm or UTM's wizard has both), so such a VM is shut down, snapshotted and started again, waiting for its guest agent (usually under a minute), and rolling back restarts it the same way. One sandbox per VM at a time. Use a sandbox to try something on a VM and undo it; use clone_vm instead for a separate copy that runs alongside the original or is kept.",
         inputSchema: schema([
             "vm": vmArgument(),
             "label": .object(["type": "string", "description": "What's being tried, e.g. 'Installer test 2.4.1'. Shown in list_snapshots."]),
@@ -482,11 +466,11 @@ let tools: [Tool] = [
     Tool(
         name: "launch_app",
         title: "Launch app on desktop",
-        description: "Windows guests: start a program on the signed-in user's desktop, where it's visible and can be driven with screenshot_vm, click and type_text (run_command can't do this; it runs as SYSTEM in the background). Returns once it has started. Windows doesn't let it take keyboard focus, so click its window (screenshot_vm shows where) before type_text or press_keys. Needs someone signed in and the guest agent.",
+        description: "Windows guests: start a program on the signed-in user's desktop, where it's visible and can be driven with screenshot, click and type_text (run_command can't do this; it runs as SYSTEM in the background). Returns once it has started. Windows doesn't let it take keyboard focus, so click its window (screenshot shows where) before type_text or press_keys. Needs someone signed in and the guest agent.",
         inputSchema: schema([
             "vm": vmArgument(),
             "program": .object(["type": "string", "description": "Full path of the .exe, or a name on the PATH like notepad.exe. Documents and URLs open with explorer.exe and the path as arguments."]),
-            "arguments": .object(["type": "string", "description": "Command-line arguments, as one string."]),
+            "arguments": .object(["anyOf": .array([.object(["type": "string"]), .object(["type": "array", "items": .object(["type": "string"])])]), "description": "Command-line arguments: one string, or an array (each item one argument, quoted for you)."]),
             "working_directory": .object(["type": "string", "description": "Folder to start in."]),
             "elevated": .object(["type": "boolean", "description": "Run as administrator (the user must be an admin). Defaults to false."]),
         ], required: ["vm", "program"]),
@@ -502,6 +486,25 @@ func text(_ message: String, isError: Bool = false) -> CallTool.Result {
 
 func json<T: Encodable>(_ value: T) throws -> CallTool.Result {
     text(try jsonText(value))
+}
+
+/// A result as JSON text plus the same as structuredContent, for clients that read that.
+func structured<T: Encodable>(_ value: T, message: String? = nil, isError: Bool = false) throws -> CallTool.Result {
+    let json = try jsonText(value)
+    let content = try JSONDecoder().decode(Value.self, from: Data(json.utf8))
+    return try .init(content: [.text(text: message ?? json, annotations: nil, _meta: nil)], structuredContent: content, isError: isError)
+}
+
+/// A command line from either a string or an array of arguments (quoted the Windows way).
+func commandLine(_ arguments: [String: Value]?, _ key: String) throws -> String? {
+    guard let value = arguments?[key] else { return nil }
+    if let line = value.stringValue { return line.isEmpty ? nil : line }
+    guard let parts = value.arrayValue else { throw ScriptError("\(key) should be a string or an array of strings.") }
+    let strings = try parts.map { part -> String in
+        guard let string = part.stringValue else { throw ScriptError("\(key) should be a string or an array of strings.") }
+        return string
+    }
+    return strings.isEmpty ? nil : strings.map(windowsQuoted).joined(separator: " ")
 }
 
 func jsonText<T: Encodable>(_ value: T) throws -> String {
@@ -679,7 +682,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
             throw ScriptError("Unknown kind \"\(rawKind)\". Use auto, msi, msix, inno, nsis or burn (or leave it out and give arguments for other .exe installers).")
         }
         let timeout = clampedInt(params.arguments, "timeout_seconds", 30...3600, default: 900)
-        let arguments = params.arguments?["arguments"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        let arguments = try commandLine(params.arguments, "arguments").flatMap { $0.isEmpty ? nil : $0 }
         let outcome = try utm.installApp(hostPath: isGuestPath ? nil : try hostPath(params.arguments, "installer"),
                                          guestPath: isGuestPath ? installer : nil,
                                          kind: kind, arguments: arguments, timeout: timeout,
@@ -777,8 +780,13 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
     case "stop_vm":
         let vm = try requireVM(params.arguments)
         let raw = params.arguments?["method"]?.stringValue ?? StopMethod.request.rawValue
+        if raw == "suspend" {
+            guard vm.status == "started" else { return text("\(vm.name) is \(vm.status), so there's nothing to suspend.") }
+            try utm.suspend(vm)
+            return text("Suspended \(vm.name) in memory. start_vm resumes it.")
+        }
         guard let method = StopMethod(rawValue: raw) else {
-            throw ScriptError("Unknown stop method \"\(raw)\". Use request, force or kill.")
+            throw ScriptError("Unknown stop method \"\(raw)\". Use request, force, kill or suspend.")
         }
         if vm.status == "stopped" { return text("\(vm.name) is already stopped.") }
         let wait = policy.capped(Double(clampedInt(params.arguments, "wait_seconds", 0...600, default: 90)))
@@ -787,14 +795,9 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         let now = outcome, how = outcome.how
         return text(now.status == "stopped"
             ? "Stopped \(vm.name) (\(method.rawValue)\(how.isEmpty ? "" : "; " + how.joined(separator: "; ")))."
-            : "Asked \(vm.name) to stop (\(method.rawValue)), but after \(Int(wait))s it's \(now.status). The guest may still be shutting down (wait_for_vm until stopped) or may be ignoring the request (send stop_vm again; it also asks through the guest agent when that answers); screenshot_vm shows which. If it shows Windows installing updates, wait for it to finish; otherwise method force stops it (unsaved work in the guest is lost).")
+            : "Asked \(vm.name) to stop (\(method.rawValue)), but after \(Int(wait))s it's \(now.status). The guest may still be shutting down (wait_for_vm until stopped) or may be ignoring the request (send stop_vm again; it also asks through the guest agent when that answers); screenshot shows which. If it shows Windows installing updates, wait for it to finish; otherwise method force stops it (unsaved work in the guest is lost).")
 
-    case "suspend_vm":
-        let vm = try requireVM(params.arguments)
-        try utm.suspend(vm)
-        return text("Suspended \(vm.name).")
-
-    case "screenshot_vm":
+    case "screenshot":
         let vm = try requireVM(params.arguments)
         let png = try utm.screenshot(vm, wake: params.arguments?["wake"]?.boolValue ?? !protection.isProtected(vm))
         let size = pngSize(png).map { "\($0.0)×\($0.1) pixels. click takes coordinates in these pixels." } ?? ""
@@ -882,29 +885,34 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
     case "find_text":
         let vm = try requireVM(params.arguments)
         let wanted = params.arguments?["text"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        let gone = params.arguments?["gone"]?.boolValue ?? false
+        // Older name and argument, still understood.
+        let waitFor = try intArgument(params.arguments, "wait_seconds", in: 0...1800) ?? (try intArgument(params.arguments, "timeout_seconds", in: 1...1800)) ?? (gone ? 300 : 0)
+        if waitFor > 0 || gone {
+            guard let wanted else { throw ScriptError("Waiting needs text: the words to wait for.") }
+            let timeout = policy.capped(Double(waitFor))
+            guard let result = try utm.waitForText(wanted, gone: gone, on: vm, timeout: timeout, wake: params.arguments?["wake"]?.boolValue ?? !protection.isProtected(vm)) else {
+                return text("Gave up after \(Int(timeout))s: \"\(wanted)\" is \(gone ? "still" : "not") on \(vm.name)'s screen. Take a screenshot to see what it shows, or wait again.", isError: true)
+            }
+            if gone { return text("\"\(wanted)\" has gone from \(vm.name)'s screen (after \(result.seconds)s).") }
+            return text("\"\(wanted)\" is on \(vm.name)'s screen (after \(result.seconds)s; pixels, top left 0,0; click the centre):\n" + (try jsonText(result.matches)))
+        }
         let found = try utm.findText(wanted, on: vm, wake: params.arguments?["wake"]?.boolValue ?? !protection.isProtected(vm))
         if found.isEmpty {
             return text(wanted.map { "\"\($0)\" isn't on \(vm.name)'s screen (as far as text recognition can tell). find_text without text lists what is." }
-                ?? "No text recognised on \(vm.name)'s screen. It may be blank or asleep: take a screenshot_vm.")
+                ?? "No text recognised on \(vm.name)'s screen. It may be blank or asleep: take a screenshot.")
         }
-        return text("\(found.count) \(wanted == nil ? "lines of text" : "match\(found.count == 1 ? "" : "es")") on \(vm.name)'s screen (pixels, top left 0,0; click the centre):\n" + (try jsonText(found)))
-
-    case "wait_for_text":
-        let vm = try requireVM(params.arguments)
-        let wanted = try requireString(params.arguments, "text")
-        let gone = params.arguments?["gone"]?.boolValue ?? false
-        let timeout = policy.capped(Double(clampedInt(params.arguments, "timeout_seconds", 1...1800, default: 300)))
-        guard let result = try utm.waitForText(wanted, gone: gone, on: vm, timeout: timeout, wake: !protection.isProtected(vm)) else {
-            return text("Gave up after \(Int(timeout))s: \"\(wanted)\" is \(gone ? "still" : "not") on \(vm.name)'s screen. Take a screenshot_vm to see what it shows.", isError: true)
-        }
-        if gone { return text("\"\(wanted)\" has gone from \(vm.name)'s screen (after \(result.seconds)s).") }
-        return text("\"\(wanted)\" is on \(vm.name)'s screen (after \(result.seconds)s):\n" + (try jsonText(result.matches)))
+        let close = found.contains { $0.approximate == true } ? " (no exact match; these read nearly the same, a letter or two misread, so check them)" : ""
+        return text("\(found.count) \(wanted == nil ? "lines of text" : "match\(found.count == 1 ? "" : "es")")\(close) on \(vm.name)'s screen (pixels, top left 0,0; click the centre):\n" + (try jsonText(found)))
 
     case "run_command":
         let vm = try requireVM(params.arguments)
         let rawShell = try requireString(params.arguments, "shell")
         guard let shell = GuestShell(rawValue: rawShell) else {
             throw ScriptError("Unknown shell \"\(rawShell)\". Use powershell, cmd, sh or none.")
+        }
+        if let given = params.arguments?["arguments"], given.arrayValue == nil {
+            throw ScriptError("run_command's arguments must be an array of strings, one per argument (with shell none). For a shell, put them in the command.")
         }
         let arguments = params.arguments?["arguments"]?.arrayValue?.compactMap(\.stringValue) ?? []
         if !arguments.isEmpty && shell != .none {
@@ -918,11 +926,11 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
             let result = try utm.runAsUser(command, shell: shell, arguments: arguments, input: input, elevated: elevated,
                                            timeout: max(wait, 5), in: vm)
             let stillRunning = result.exitCode == 259 && result.note != nil
-            return text(describe(result), isError: result.exited && result.exitCode != 0 && !stillRunning)
+            return try structured(result, message: describe(result), isError: result.exited && result.exitCode != 0 && !stillRunning)
         }
         if elevated { throw ScriptError("elevated only works with as_user (commands without it already run as SYSTEM).") }
         let result = try utm.run(command, shell: shell, arguments: arguments, input: input, timeout: wait, in: vm)
-        return text(describe(result), isError: result.exited && result.exitCode != 0)
+        return try structured(result, message: describe(result), isError: result.exited && result.exitCode != 0)
 
     case "check_command":
         let vm = try requireVM(params.arguments)
@@ -934,7 +942,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
             let report = try UTM.installReport(from: result)
             return text(describe(report, vm: vm), isError: !report.succeeded)
         }
-        return text(describe(result), isError: result.exited && result.exitCode != 0)
+        return try structured(result, message: describe(result), isError: result.exited && result.exitCode != 0)
 
     case "read_guest_file":
         let vm = try requireVM(params.arguments)
@@ -979,7 +987,8 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         guard let target = WaitTarget(rawValue: raw) else {
             throw ScriptError("until must be one of: \(WaitTarget.allCases.map(\.rawValue).joined(separator: ", ")).")
         }
-        let timeout = policy.capped(Double(clampedInt(params.arguments, "timeout_seconds", 1...1800, default: 300)))
+        let given = try intArgument(params.arguments, "wait_seconds", in: 1...1800) ?? (try intArgument(params.arguments, "timeout_seconds", in: 1...1800))
+        let timeout = policy.capped(Double(given ?? 300))
         let result = try utm.waitFor(vm, until: target, timeout: timeout)
         let what: String = switch target {
         case .started, .stopped, .paused: "is \(target.rawValue)"
@@ -994,17 +1003,18 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
             }
             return text("\(vm.name)\(what) (after \(result.seconds)s).\(extra)")
         }
-        return text("Gave up after \(result.seconds)s: \(vm.name) is \(result.status), and not yet what was asked (\(target.rawValue)).\(result.detail.map { " \($0)" } ?? "") Wait again, or take a screenshot_vm to see what it's doing.", isError: true)
+        return text("Gave up after \(result.seconds)s: \(vm.name) is \(result.status), and not yet what was asked (\(target.rawValue)).\(result.detail.map { " \($0)" } ?? "") Wait again, or take a screenshot to see what it's doing.", isError: true)
 
-    case "get_vm_ip":
+    case "get_vm":
         let vm = try requireVM(params.arguments)
-        let ips = try utm.ipAddresses(of: vm)
-        return text(ips.isEmpty ? "\(vm.name) reports no IP addresses." : ips.joined(separator: "\n"))
+        var details = try utm.details(of: vm)
+        details.protected = protection.isProtected(vm) ? true : nil
+        return try structured(details)
 
     case "launch_app":
         let vm = try requireVM(params.arguments)
         let args = params.arguments
-        let result = try utm.launch(try requireString(args, "program"), arguments: args?["arguments"]?.stringValue,
+        let result = try utm.launch(try requireString(args, "program"), arguments: try commandLine(args, "arguments"),
                                     workingDirectory: args?["working_directory"]?.stringValue,
                                     elevated: args?["elevated"]?.boolValue ?? false, in: vm)
         let note = result.exitCode == 0 ? "\n\nIt opens without keyboard focus: click its window before typing." : ""
@@ -1012,11 +1022,17 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 
     case "create_vm":
         let name = try requireString(params.arguments, "name")
-        let rawOS = try requireString(params.arguments, "os")
+        let rawOS = params.arguments?["os"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         if rawOS == "ubuntu" || params.arguments?["cloud_image"]?.stringValue?.isEmpty == false {
             return try createCloudVM(name: name, arguments: params.arguments)
         }
-        guard let os = GuestOS(rawValue: rawOS) else { throw ScriptError("Unknown os \"\(rawOS)\". Use windows11, linux or other.") }
+        guard let rawOS else { throw ScriptError("Say what goes in the VM: os ubuntu, windows11, linux_iso or other (or a cloud_image).") }
+        guard let os = GuestOS(rawValue: rawOS == "linux_iso" ? "linux" : rawOS) else {
+            throw ScriptError("Unknown os \"\(rawOS)\". Use ubuntu, windows11, linux_iso or other.")
+        }
+        if let arch = params.arguments?["architecture"]?.stringValue, !["aarch64", "x86_64"].contains(arch) {
+            throw ScriptError("Unknown architecture \"\(arch)\". Use aarch64 (fast on Apple silicon) or x86_64 (emulated, slow).")
+        }
         let iso = try optionalHostPath(params.arguments, "iso")
         let folder = try optionalHostPath(params.arguments, "folder", writing: true)
         let a = params.arguments
@@ -1047,7 +1063,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         if start {
             if os == .windows11 && iso != nil {
                 if !(try utm.startBootingFromCD(vm)) {
-                    bootNote = " The 'Press any key to boot from CD or DVD' prompt wasn't seen, so no key was pressed: take a screenshot_vm. If it's at that prompt, press_keys enter; if it went past it to a UEFI screen, stop_vm force and start_vm, then press_keys enter as soon as the prompt shows."
+                    bootNote = " The 'Press any key to boot from CD or DVD' prompt wasn't seen, so no key was pressed: take a screenshot. If it's at that prompt, press_keys enter; if it went past it to a UEFI screen, stop_vm force and start_vm, then press_keys enter as soon as the prompt shows."
                 }
             } else {
                 try utm.start(vm)
@@ -1059,11 +1075,11 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         if let setup {
             made += " and a hands-off setup disk (account \(setup.username)\(setup.password == nil ? ", no password" : ""), \(setup.locale), keyboard \(setup.keyboard ?? setup.locale), \(setup.timeZone), \(setup.edition)\(setup.gpu3D ? ", 3D GPU driver" : ""))"
             next = start
-                ? "It's started and the boot key was pressed, so Windows is installing by itself. wait_for_vm until agent with timeout_seconds 1800: when the guest agent answers, Windows is at the desktop with the guest tools installed. The setup log is at \(WindowsSetup.logPath) in the guest."
-                : "Start it with start_vm and press_keys [\"enter\"] within a few seconds (at 'Press any key to boot from CD or DVD'), or create it with start true to have that done. Windows then installs by itself; wait_for_vm until agent with timeout_seconds 1800."
+                ? "It's started and the boot key was pressed, so Windows is installing by itself. wait_for_vm until agent with wait_seconds 1800: when the guest agent answers, Windows is at the desktop with the guest tools installed. The setup log is at \(WindowsSetup.logPath) in the guest."
+                : "Start it with start_vm and press_keys [\"enter\"] within a few seconds (at 'Press any key to boot from CD or DVD'), or create it with start true to have that done. Windows then installs by itself; wait_for_vm until agent with wait_seconds 1800."
         } else if os == .windows11 && iso != nil {
             made += " and UTM's guest tools mounted"
-            next = start ? "It's started and the boot key was pressed: follow the installer with screenshot_vm." : "Start it with start_vm and press_keys [\"enter\"] within a few seconds, at 'Press any key to boot from CD or DVD'. Then follow the installer with screenshot_vm."
+            next = start ? "It's started and the boot key was pressed: follow the installer with screenshot." : "Start it with start_vm and press_keys [\"enter\"] within a few seconds, at 'Press any key to boot from CD or DVD'. Then follow the installer with screenshot."
         } else {
             next = start ? "It's started." : "Start it with start_vm."
         }
@@ -1125,7 +1141,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 // MARK: Server
 
 // The first text recognition in a process takes ~30 s while macOS loads Vision's models, so a
-// first find_text/wait_for_text would miss short-lived screens. Load them now, in the background.
+// first find_text would miss short-lived screens. Load them now, in the background.
 DispatchQueue.global(qos: .utility).async { ScreenReader.warmUp() }
 
 let server = Server(
@@ -1234,7 +1250,7 @@ func createCloudVM(name: String, arguments: [String: Value]?) throws -> CallTool
     func left(_ want: Double) -> Double { max(1, min(want, policy.capped(.infinity) - Date().timeIntervalSince(started) - 3)) }
     let ready = try utm.waitFor(vm, until: .agent, timeout: left(600))
     guard ready.reached else {
-        lines.append("It's started, but its guest agent hadn't answered after \(ready.seconds)s. Look with screenshot_vm; wait_for_vm until agent to keep waiting.")
+        lines.append("It's started, but its guest agent hadn't answered after \(ready.seconds)s. Look with screenshot; wait_for_vm until agent to keep waiting.")
         return text(lines.joined(separator: " "))
     }
     vm = try utm.find(vm.id)

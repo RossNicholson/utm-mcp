@@ -5,7 +5,7 @@ public enum WaitTarget: String, CaseIterable, Sendable {
     /// UTM says the VM is running (the guest may still be booting).
     case started
     case stopped
-    /// Suspended with suspend_vm.
+    /// Suspended with stop_vm method suspend.
     case paused
     /// The guest agent answers, so run_command and the file tools work.
     case agent

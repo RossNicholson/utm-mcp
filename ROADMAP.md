@@ -43,7 +43,7 @@ B. ✅ 0.16.0 **Guest robustness** — cut-off text decodes cleanly; share_folde
    takes whitespace; share mounts can't collide; spool registry pruned.
 C. ✅ 0.17.0 **Long calls** — tool calls run off the async pool, can be cancelled, send progress, and
    --max-wait suits clients that time out after a minute.
-D. 🟡 **Tool surface** — get_vm; clearer create_vm options; arguments as array or string
+D. ✅ 0.18.0 **Tool surface** — get_vm; clearer create_vm options; arguments as array or string
    everywhere; honest annotations; fewer overlapping tools; when-to-use guidance.
 E. 🟡 **Folders** — copy_to_guest/copy_from_guest/end_sandbox collect take whole folders.
 F. 🟡 **Pointer and typing** — scaled screenshots (click in screenshot pixels); scroll, drag

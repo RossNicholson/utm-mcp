@@ -29,8 +29,8 @@ public struct Policy: Equatable, Sendable {
     /// Tools that only look: they change nothing in UTM, the VM or on the Mac. The tools
     /// offered with --read-only.
     public static let lookingTools: Set<String> = [
-        "list_vms", "screenshot_vm", "list_snapshots", "get_vm_ip",
-        "read_guest_file", "check_command", "wait_for_vm", "find_text", "wait_for_text",
+        "list_vms", "get_vm", "screenshot", "list_snapshots",
+        "read_guest_file", "check_command", "wait_for_vm", "find_text",
     ]
 
     /// Also allowed on a protected VM: they read it, or add something without changing what's
