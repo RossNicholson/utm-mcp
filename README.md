@@ -55,6 +55,8 @@ The first time, macOS asks whether your terminal (or Claude app) may control UTM
 
 Any app that speaks MCP over stdio can use it the same way: Claude Desktop, Cursor, VS Code and others. Point it at the `utm-mcp` binary.
 
+**Long calls.** Some tools can take minutes (installing Windows, waiting for a VM, running an installer). Claude Code waits for them. Claude Desktop and Cursor give up on a tool after about a minute, so for those add `--max-wait 50`: every call then returns within about 50 seconds, and a job that's still going says how to carry on (`wait_for_vm` again, or `check_command` with a pid, which for `install_app` gives the full install report). utm-mcp also sends progress notes every 10 seconds to apps that ask for them, and stops what a call is doing when the app cancels it.
+
 ## A Windows VM from nothing
 
 With a Windows 11 ARM ISO from Microsoft on your Mac, one request is enough:

@@ -47,7 +47,7 @@ final class SpoolRegistry: @unchecked Sendable {
 
     init(file: URL) { self.file = file }
 
-    struct Entry: Codable { let spool: GuestSpool; let created: Date }
+    struct Entry: Codable { let spool: GuestSpool; let created: Date; var purpose: String? }
 
     private func load() -> [String: Entry] {
         guard let data = try? Data(contentsOf: file) else { return [:] }
@@ -80,6 +80,19 @@ final class SpoolRegistry: @unchecked Sendable {
             if entry != nil { save(entries) }
             return entry?.spool
         }
+    }
+
+    /// Marks a running command as one whose output needs reading a particular way (an install).
+    func tag(vm: VirtualMachine, pid: Int, purpose: String) {
+        lock.withLock {
+            var entries = load()
+            entries["\(vm.id)#\(pid)"]?.purpose = purpose
+            save(entries)
+        }
+    }
+
+    func purpose(vm: VirtualMachine, pid: Int) -> String? {
+        lock.withLock { load()["\(vm.id)#\(pid)"]?.purpose }
     }
 
     /// Forgets a VM's commands when it starts: they ended with it, and its pids start again.

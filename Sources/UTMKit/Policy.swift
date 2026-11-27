@@ -12,12 +12,19 @@ public struct Policy: Equatable, Sendable {
     public var readOnly: Bool
     /// When set, every Mac path a tool reads or writes must be inside one of these folders.
     public var hostDirs: [String]
+    /// The longest any one tool call may block, in seconds (for clients that give up after a
+    /// minute). nil: as long as the tool needs.
+    public var maxWait: Int?
 
-    public init(protected: [String] = [], readOnly: Bool = false, hostDirs: [String] = []) {
+    public init(protected: [String] = [], readOnly: Bool = false, hostDirs: [String] = [], maxWait: Int? = nil) {
         self.protected = protected
         self.readOnly = readOnly
         self.hostDirs = hostDirs
+        self.maxWait = maxWait
     }
+
+    /// `seconds`, cut to --max-wait.
+    public func capped(_ seconds: Double) -> Double { maxWait.map { min(seconds, Double($0)) } ?? seconds }
 
     /// Tools that only look: they change nothing in UTM, the VM or on the Mac. The tools
     /// offered with --read-only.
@@ -34,7 +41,7 @@ public struct Policy: Equatable, Sendable {
     public static let usage = """
         utm-mcp: an MCP server (stdio) that drives UTM virtual machines.
 
-        Usage: utm-mcp [--protect VM]... [--read-only] [--host-dir FOLDER]...
+        Usage: utm-mcp [--protect VM]... [--read-only] [--host-dir FOLDER]... [--max-wait SECONDS]
 
           --protect VM       Let this VM (name or UUID) be looked at but not changed. Repeatable.
                              A name is pinned to the VM's UUID the first time it's seen, so
@@ -42,6 +49,9 @@ public struct Policy: Equatable, Sendable {
           --read-only        Offer only the tools that look; change nothing anywhere.
           --host-dir FOLDER  Only read and write Mac files inside FOLDER. Repeatable. Without it,
                              any folder is allowed except private ones (~/.ssh, keychains, ...).
+          --max-wait SECONDS Return from any tool call within about this long (5-3600), for apps
+                             that give up on a tool after a minute (Claude Desktop, Cursor: use
+                             50). Long jobs then say how to carry on (wait_for_vm, check_command).
           --version          Print the version.
           --help             Print this.
 
@@ -51,8 +61,10 @@ public struct Policy: Equatable, Sendable {
     public enum ParseError: Error, Equatable, CustomStringConvertible {
         case missingValue(String)
         case unknown(String)
+        case badValue(String, String)
         public var description: String {
             switch self {
+            case .badValue(let flag, let value): "\(flag) \(value) isn't a number of seconds from 5 to 3600."
             case .missingValue(let flag): "\(flag) needs a value after it."
             case .unknown(let flag): "unknown option \(flag). Run utm-mcp --help for the options. It didn't start, so no protection was silently lost."
             }
@@ -77,17 +89,27 @@ public struct Policy: Equatable, Sendable {
             case "--read-only": policy.readOnly = true
             case "--protect": policy.protected.append(try value(argument))
             case "--host-dir": policy.hostDirs.append(standardise(try value(argument)))
+            case "--max-wait": policy.maxWait = try seconds(try value(argument), argument)
             case "--help", "-h", "--version": break  // handled before parsing
             default:
-                guard let (flag, rest) = split(argument), ["--protect", "--host-dir"].contains(flag) else {
+                guard let (flag, rest) = split(argument), ["--protect", "--host-dir", "--max-wait"].contains(flag) else {
                     throw ParseError.unknown(argument)
                 }
                 guard !rest.isEmpty else { throw ParseError.missingValue(flag) }
-                if flag == "--protect" { policy.protected.append(rest) } else { policy.hostDirs.append(standardise(rest)) }
+                switch flag {
+                case "--protect": policy.protected.append(rest)
+                case "--host-dir": policy.hostDirs.append(standardise(rest))
+                default: policy.maxWait = try seconds(rest, flag)
+                }
             }
             index += 1
         }
         return policy
+    }
+
+    private static func seconds(_ text: String, _ flag: String) throws -> Int {
+        guard let n = Int(text), (5...3600).contains(n) else { throw ParseError.badValue(flag, text) }
+        return n
     }
 
     private static func split(_ argument: String) -> (String, String)? {

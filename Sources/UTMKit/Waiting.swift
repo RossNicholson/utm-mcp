@@ -60,7 +60,7 @@ extension UTM {
             }
             let left = deadline.timeIntervalSinceNow
             if left <= 0 { return outcome(false, current.status, lastProblem) }
-            Thread.sleep(forTimeInterval: min(interval, left))
+            try CallContext.pause(min(interval, left))
             current = try find(vm.id)
         }
     }

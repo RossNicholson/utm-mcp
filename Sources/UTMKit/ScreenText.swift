@@ -186,7 +186,7 @@ extension UTM {
             }
             let left = timeout - Date().timeIntervalSince(start)
             if left <= 0 { return nil }
-            Thread.sleep(forTimeInterval: min(interval, left))
+            try CallContext.pause(min(interval, left))
         }
     }
 }

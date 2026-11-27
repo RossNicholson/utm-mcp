@@ -26,13 +26,20 @@ public struct OsascriptRunner: ScriptRunner {
         process.standardError = error
 
         try process.run()
-        input.fileHandleForWriting.write(Data(script.utf8))
-        try input.fileHandleForWriting.close()
-
-        // Read before waiting so a large output can't fill the pipe and deadlock.
-        let outData = output.fileHandleForReading.readDataToEndOfFile()
-        let errData = error.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        var outData = Data(), errData = Data()
+        try CallContext.track(process) {
+            input.fileHandleForWriting.write(Data(script.utf8))
+            try? input.fileHandleForWriting.close()
+            // Read stderr on the side so neither pipe can fill up and deadlock.
+            let errorRead = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                errData = error.fileHandleForReading.readDataToEndOfFile()
+                errorRead.signal()
+            }
+            outData = output.fileHandleForReading.readDataToEndOfFile()
+            errorRead.wait()
+            process.waitUntilExit()
+        }
 
         guard process.terminationStatus == 0 else {
             let text = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)

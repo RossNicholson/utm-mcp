@@ -160,7 +160,7 @@ extension UTM {
         let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
             if let vm = try listVMs().first(where: { $0.id == id }) { return vm }
-            Thread.sleep(forTimeInterval: 0.5)
+            try CallContext.pause(0.5)
         }
         throw ScriptError("UTM didn't list the VM at \(bundle) within 30 seconds. Open it yourself (double-click it in Finder).")
     }

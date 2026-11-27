@@ -236,8 +236,29 @@ extension UTM {
 
     /// Installs an app in a Windows guest without any windows, then reports what Windows now lists
     /// as installed. Installs from a Mac file (copied in first, deleted after) or a guest path.
+    /// Where an install is: finished, or (when the call couldn't wait that long) still going.
+    public enum InstallOutcome: Sendable {
+        case finished(InstallReport)
+        case running(pid: Int)
+    }
+
+    /// Whether check_command's `pid` is an install, whose output is its report.
+    public func isInstall(pid: Int, in vm: VirtualMachine) -> Bool {
+        SpoolRegistry.shared.purpose(vm: vm, pid: pid) == "install"
+    }
+
+    /// The install script's report from its finished command.
+    public static func installReport(from result: GuestCommandResult) throws -> InstallReport {
+        let json = result.stdout.split(whereSeparator: \.isNewline).last { $0.hasPrefix("{") }.map(String.init) ?? ""
+        guard let report = try? JSONDecoder().decode(InstallReport.self, from: Data(json.utf8)) else {
+            throw ScriptError("The install script didn't report back (exit code \(result.exitCode.map(String.init) ?? "none")). Output: \(result.stdout.prefix(2000)) \(result.stderr.prefix(2000))")
+        }
+        return report
+    }
+
+    /// Installs and waits up to `wait` seconds (default: as long as the install may take).
     public func installApp(hostPath: String?, guestPath: String?, kind: InstallerKind, arguments: String?,
-                           timeout: Int, in vm: VirtualMachine) throws -> InstallReport {
+                           timeout: Int, wait: TimeInterval? = nil, in vm: VirtualMachine) throws -> InstallOutcome {
         let path: String
         if let hostPath {
             path = Self.guestInstallerPath(for: hostPath)
@@ -248,14 +269,11 @@ extension UTM {
             throw ScriptError("Say which installer: a path on the Mac, or one in the guest (C:\\…).")
         }
         let script = Self.installScript(path: path, kind: kind, arguments: arguments, timeout: timeout, deleteAfter: hostPath != nil)
-        let result = try run(script, shell: .powershell, timeout: TimeInterval(timeout + 180), in: vm)
+        let result = try run(script, shell: .powershell, timeout: min(wait ?? .infinity, TimeInterval(timeout + 180)), in: vm)
         guard result.exited else {
-            throw ScriptError("The install script is still running in the guest after \(timeout + 180)s (pid \(result.pid)). check_command with that pid gives its report as JSON.")
+            SpoolRegistry.shared.tag(vm: vm, pid: result.pid, purpose: "install")
+            return .running(pid: result.pid)
         }
-        let json = result.stdout.split(whereSeparator: \.isNewline).last { $0.hasPrefix("{") }.map(String.init) ?? ""
-        guard let report = try? JSONDecoder().decode(InstallReport.self, from: Data(json.utf8)) else {
-            throw ScriptError("The install script didn't report back (exit code \(result.exitCode.map(String.init) ?? "none")). Output: \(result.stdout.prefix(2000)) \(result.stderr.prefix(2000))")
-        }
-        return report
+        return .finished(try Self.installReport(from: result))
     }
 }

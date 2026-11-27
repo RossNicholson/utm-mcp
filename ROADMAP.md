@@ -41,7 +41,7 @@ B. ✅ 0.16.0 **Guest robustness** — cut-off text decodes cleanly; share_folde
    don't share temp files; Linux input files private; no disk shrinking; sandbox restarts the VM
    if its snapshot fails; as_user tidies stale tasks and deletes only its own files; type_text
    takes whitespace; share mounts can't collide; spool registry pruned.
-C. 🟡 **Long calls** — tool calls run off the async pool, can be cancelled, send progress, and
+C. ✅ 0.17.0 **Long calls** — tool calls run off the async pool, can be cancelled, send progress, and
    --max-wait suits clients that time out after a minute.
 D. 🟡 **Tool surface** — get_vm; clearer create_vm options; arguments as array or string
    everywhere; honest annotations; fewer overlapping tools; when-to-use guidance.

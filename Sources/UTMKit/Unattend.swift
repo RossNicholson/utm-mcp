@@ -271,8 +271,11 @@ extension UTM {
         process.standardOutput = pipe
         process.standardError = pipe
         try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        var data = Data()
+        try CallContext.track(process) {
+            data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+        }
         let output = String(decoding: data, as: UTF8.self)
         guard process.terminationStatus == 0 else {
             throw ScriptError("\((path as NSString).lastPathComponent) \(arguments.first ?? "") failed: \(output.trimmingCharacters(in: .whitespacesAndNewlines))")
@@ -370,13 +373,13 @@ extension UTM {
     public func startBootingFromCD(_ vm: VirtualMachine) throws -> Bool {
         ScreenReader.warmUp()
         try start(vm)
-        if pressBootKey(vm) { return true }
+        if try pressBootKey(vm) { return true }
         let lines = (try? findText(nil, on: vm, wake: false))?.map(\.text) ?? []
         guard Self.isFirmwareFallback(lines) else { return false }
         try stop(vm, method: .force)
         _ = try wait(for: vm, status: "stopped", timeout: 60)
         try start(vm)
-        return pressBootKey(vm)
+        return try pressBootKey(vm)
     }
 
     /// Answers a Windows ISO's "Press any key to boot from CD or DVD" right after start: watches
@@ -384,7 +387,7 @@ extension UTM {
     /// blindly for a while can reach Windows Setup, where Enter presses its Cancel button: seen live.)
     /// Returns whether the prompt was seen.
     @discardableResult
-    public func pressBootKey(_ vm: VirtualMachine, watchFor seconds: TimeInterval = 45) -> Bool {
+    public func pressBootKey(_ vm: VirtualMachine, watchFor seconds: TimeInterval = 45) throws -> Bool {
         let end = Date().addingTimeInterval(seconds)
         var seen = false
         while Date() < end {
@@ -395,7 +398,7 @@ extension UTM {
             } else if seen {
                 return true
             }
-            Thread.sleep(forTimeInterval: 0.4)
+            try CallContext.pause(0.4)
         }
         return seen
     }

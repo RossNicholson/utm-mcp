@@ -85,7 +85,7 @@ public struct UTM: Sendable {
         let deadline = Date().addingTimeInterval(timeout)
         var current = try find(vm.id)
         while current.status != status && Date() < deadline {
-            Thread.sleep(forTimeInterval: interval)
+            try CallContext.pause(interval)
             current = try find(vm.id)
         }
         return current
@@ -104,7 +104,7 @@ public struct UTM: Sendable {
     public func screenshot(_ vm: VirtualMachine, wake: Bool = true) throws -> Data {
         if wake && vm.status == "started" {
             _ = try? runner.run(tell(vm, "input scan code vm codes {29, 157}"))
-            Thread.sleep(forTimeInterval: 1.5)
+            try CallContext.pause(1.5)
         }
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("utm-mcp-\(UUID().uuidString).png")

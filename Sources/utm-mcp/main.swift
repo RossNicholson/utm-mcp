@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.16.0"
+let version = "0.17.0"
 let utm = UTM()
 
 if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {
@@ -678,12 +678,18 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         guard let kind = InstallerKind(rawValue: rawKind), kind != .exe else {
             throw ScriptError("Unknown kind \"\(rawKind)\". Use auto, msi, msix, inno, nsis or burn (or leave it out and give arguments for other .exe installers).")
         }
-        let timeout = max(30, min(3600, params.arguments?["timeout_seconds"]?.intValue ?? 900))
+        let timeout = clampedInt(params.arguments, "timeout_seconds", 30...3600, default: 900)
         let arguments = params.arguments?["arguments"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
-        let report = try utm.installApp(hostPath: isGuestPath ? nil : try hostPath(params.arguments, "installer"),
-                                        guestPath: isGuestPath ? installer : nil,
-                                        kind: kind, arguments: arguments, timeout: timeout, in: vm)
-        return text(describe(report, vm: vm), isError: !report.succeeded)
+        let outcome = try utm.installApp(hostPath: isGuestPath ? nil : try hostPath(params.arguments, "installer"),
+                                         guestPath: isGuestPath ? installer : nil,
+                                         kind: kind, arguments: arguments, timeout: timeout,
+                                         wait: policy.maxWait.map { Double($0) - 5 }, in: vm)
+        switch outcome {
+        case .finished(let report):
+            return text(describe(report, vm: vm), isError: !report.succeeded)
+        case .running(let pid):
+            return text("Still installing in \(vm.name) (pid \(pid)). check_command with that pid waits for it and gives the full install report.")
+        }
 
     case "share_folder":
         let vm = try requireVM(params.arguments)
@@ -705,7 +711,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 
     case "start_sandbox":
         let vm = try requireVM(params.arguments)
-        let started = try utm.startSandbox(vm, label: params.arguments?["label"]?.stringValue)
+        let started = try utm.startSandbox(vm, label: params.arguments?["label"]?.stringValue, agentTimeout: policy.capped(900))
         let kind = started.snapshot.includesRunningState ? "with its running state" : "disks only"
         return text((["Started a sandbox on \(vm.name): snapshot \"\(started.snapshot.name)\" (\(kind)). Make any changes, then end_sandbox to roll them all back (or keep them)."] + started.notes).joined(separator: " "))
 
@@ -737,7 +743,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
             if !copied.isEmpty { lines.append("Copied to the Mac: " + copied.joined(separator: ", ") + ".") }
             if !failed.isEmpty { lines.append("Couldn't copy: " + failed.joined(separator: "; ") + ".") }
         }
-        let ended = try utm.endSandbox(vm, keep: keep)
+        let ended = try utm.endSandbox(vm, keep: keep, agentTimeout: policy.capped(900))
         lines.insert(ended.kept
             ? "Kept the changes made in \(vm.name)'s sandbox and deleted its snapshot \"\(open.name)\"."
             : "Rolled \(vm.name) back to \"\(open.name)\" and deleted that snapshot: every change made in the sandbox is gone. It's \(ended.status).", at: 0)
@@ -775,7 +781,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
             throw ScriptError("Unknown stop method \"\(raw)\". Use request, force or kill.")
         }
         if vm.status == "stopped" { return text("\(vm.name) is already stopped.") }
-        let wait = Double(max(0, min(600, params.arguments?["wait_seconds"]?.intValue ?? 90)))
+        let wait = policy.capped(Double(clampedInt(params.arguments, "wait_seconds", 0...600, default: 90)))
         let outcome = try utm.shutDown(vm, method: method, wait: wait)
         if wait == 0 { return text("Asked \(vm.name) to stop (\(method.rawValue)). Check with list_vms.") }
         let now = outcome, how = outcome.how
@@ -887,7 +893,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         let vm = try requireVM(params.arguments)
         let wanted = try requireString(params.arguments, "text")
         let gone = params.arguments?["gone"]?.boolValue ?? false
-        let timeout = Double(max(1, min(1800, params.arguments?["timeout_seconds"]?.intValue ?? 300)))
+        let timeout = policy.capped(Double(clampedInt(params.arguments, "timeout_seconds", 1...1800, default: 300)))
         guard let result = try utm.waitForText(wanted, gone: gone, on: vm, timeout: timeout, wake: !protection.isProtected(vm)) else {
             return text("Gave up after \(Int(timeout))s: \"\(wanted)\" is \(gone ? "still" : "not") on \(vm.name)'s screen. Take a screenshot_vm to see what it shows.", isError: true)
         }
@@ -904,7 +910,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         if !arguments.isEmpty && shell != .none {
             throw ScriptError("arguments only works with shell none. Put them in the command instead.")
         }
-        let wait = Double(max(0, min(1800, params.arguments?["wait_seconds"]?.intValue ?? 120)))
+        let wait = policy.capped(Double(clampedInt(params.arguments, "wait_seconds", 0...1800, default: 120)))
         let command = try requireString(params.arguments, "command")
         let input = params.arguments?["input"]?.stringValue
         let elevated = params.arguments?["elevated"]?.boolValue ?? false
@@ -920,14 +926,20 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 
     case "check_command":
         let vm = try requireVM(params.arguments)
-        let wait = Double(max(0, min(1800, params.arguments?["wait_seconds"]?.intValue ?? 60)))
-        let result = try utm.commandResult(pid: try requireInt(params.arguments, "pid", in: 0...Int(Int32.max)), timeout: wait, in: vm)
+        let wait = policy.capped(Double(clampedInt(params.arguments, "wait_seconds", 0...1800, default: 60)))
+        let pid = try requireInt(params.arguments, "pid", in: 0...Int(Int32.max))
+        let isInstall = utm.isInstall(pid: pid, in: vm)
+        let result = try utm.commandResult(pid: pid, timeout: wait, in: vm)
+        if isInstall && result.exited {
+            let report = try UTM.installReport(from: result)
+            return text(describe(report, vm: vm), isError: !report.succeeded)
+        }
         return text(describe(result), isError: result.exited && result.exitCode != 0)
 
     case "read_guest_file":
         let vm = try requireVM(params.arguments)
         let path = try requireString(params.arguments, "path")
-        let limit = max(1, min(4_000_000, params.arguments?["max_bytes"]?.intValue ?? 200_000))
+        let limit = clampedInt(params.arguments, "max_bytes", 1...4_000_000, default: 200_000)
         let data = try utm.readGuestFile(path, maxBytes: limit, in: vm)
         let cut = data.count > limit
         let body = data.prefix(limit)
@@ -967,7 +979,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         guard let target = WaitTarget(rawValue: raw) else {
             throw ScriptError("until must be one of: \(WaitTarget.allCases.map(\.rawValue).joined(separator: ", ")).")
         }
-        let timeout = Double(max(1, min(1800, params.arguments?["timeout_seconds"]?.intValue ?? 300)))
+        let timeout = policy.capped(Double(clampedInt(params.arguments, "timeout_seconds", 1...1800, default: 300)))
         let result = try utm.waitFor(vm, until: target, timeout: timeout)
         let what: String = switch target {
         case .started, .stopped, .paused: "is \(target.rawValue)"
@@ -1126,12 +1138,51 @@ await server.withMethodHandler(ListTools.self) { _ in
     .init(tools: tools.filter { policy.offers($0.name) })
 }
 
+/// Tool calls run here, one thread each, not on Swift's small pool of async threads: they block
+/// (osascript, waits of many minutes), and a few at once would otherwise stop the server reading
+/// its input, answering pings or replying to anything else.
+let workQueue = DispatchQueue(label: "utm-mcp.calls", qos: .userInitiated, attributes: .concurrent)
+
 await server.withMethodHandler(CallTool.self) { params in
-    do {
-        return try handle(params)
-    } catch {
-        return text("\(error)", isError: true)
+    let call = CallContext()
+    let started = Date()
+    // Clients that ask for progress get a note every 10 s while the call runs (some reset their
+    // timeout on each one).
+    let heartbeat: Task<Void, Never>? = params._meta?.progressToken.map { token in
+        Task {
+            var beats = 0.0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                if Task.isCancelled { break }
+                beats += 1
+                let message = "\(params.name) still working (\(Int(Date().timeIntervalSince(started)))s)"
+                try? await server.notify(ProgressNotification.message(.init(progressToken: token, progress: beats, message: message)))
+            }
+        }
     }
+    defer { heartbeat?.cancel() }
+    let result = await withTaskCancellationHandler {
+        await withCheckedContinuation { continuation in
+            workQueue.async {
+                let result: CallTool.Result = CallContext.run(call) {
+                    do {
+                        return try handle(params)
+                    } catch is CallContext.Cancelled {
+                        return text("Cancelled.", isError: true)
+                    } catch {
+                        return text("\(error)", isError: true)
+                    }
+                }
+                continuation.resume(returning: result)
+            }
+        }
+    } onCancel: {
+        // The client cancelled: stop what the call is running.
+        call.cancel()
+    }
+    // A cancelled request gets no reply (MCP spec); the SDK leaves it unanswered on this error.
+    if call.isCancelled { throw CancellationError() }
+    return result
 }
 
 try await server.start(transport: StdioTransport())
@@ -1179,17 +1230,21 @@ func createCloudVM(name: String, arguments: [String: Value]?) throws -> CallTool
         return text(lines.joined(separator: " "))
     }
     try utm.start(vm)
-    let ready = try utm.waitFor(vm, until: .agent, timeout: 600)
+    // With --max-wait, the whole call (download and all) has to fit in it.
+    func left(_ want: Double) -> Double { max(1, min(want, policy.capped(.infinity) - Date().timeIntervalSince(started) - 3)) }
+    let ready = try utm.waitFor(vm, until: .agent, timeout: left(600))
     guard ready.reached else {
         lines.append("It's started, but its guest agent hadn't answered after \(ready.seconds)s. Look with screenshot_vm; wait_for_vm until agent to keep waiting.")
         return text(lines.joined(separator: " "))
     }
     vm = try utm.find(vm.id)
-    let status = (try? utm.waitForCloudInit(vm, timeout: packages.isEmpty ? 300 : 1200)) ?? "unknown"
+    let status = (try? utm.waitForCloudInit(vm, timeout: left(packages.isEmpty ? 300 : 1200))) ?? ""
     let ip = (try? utm.ipAddresses(of: vm).first { $0.contains(".") && !$0.hasPrefix("169.254.") }) ?? nil
     let seconds = Int(Date().timeIntervalSince(started).rounded())
     if status.contains("done") {
         lines.append("It's running and set up after \(seconds)s: run_command (shell sh) and the file tools work\(ip.map { "; its IP is \($0)" } ?? "")\(keys.isEmpty || ip == nil ? "" : " (ssh \(setup.username)@\(ip!))").")
+    } else if status.isEmpty || status.contains("running") {
+        lines.append("It's running and its guest agent answers (after \(seconds)s); cloud-init is still setting it up\(packages.isEmpty ? "" : " (installing packages)"). run_command (shell sh) \"cloud-init status --wait\" returns when it's done.")
     } else {
         lines.append("It's running and its guest agent answers (after \(seconds)s), but cloud-init says \"\(status)\": check /var/log/cloud-init-output.log with read_guest_file.")
     }
