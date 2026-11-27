@@ -22,6 +22,13 @@ accept licence terms (Windows, guest tools) without asking.
 - **Guest agent reads over ~16 KB in one call hang the Windows guest agent** until the VM restarts
   ("Timed out waiting for RPC"). Read and write in 12 KB pieces (`UTM.chunkSize`, multiple of 3 so
   base64 pieces join). UTM's own push/pull use 4 KB pieces and are fine.
+- **Command output is limited the same way**: 20 KB of stdout came back, 50 KB jammed the agent
+  (2026-11-27). So run_command always sends output to files in the guest (`GuestSpool`: a
+  PowerShell runner using Start-Process with redirects on Windows, `exec >file` in sh on Linux) and
+  reads them in pieces. Over 60 KB the files are kept and the result names them.
+  Running commands' spool paths are saved in ~/Library/Caches/utm-mcp/running-commands.json.
+- PowerShell's `$input` is empty with -EncodedCommand; stdin is read with [Console]::In.ReadToEnd().
+- PowerShell stderr can mix plain lines ([Console]::Error) with CLIXML blocks; keep both.
 - `pull` needs the host file to exist already.
 - `duplicate` makes the copy but returns nothing: find the copy by name.
 - `update configuration` with a `drives` list removes any drive not listed by `id`.
@@ -47,7 +54,10 @@ accept licence terms (Windows, guest tools) without asking.
 
 ## Where we left off
 
-0.6.1 (2026-11-27): 27 tools (power, screenshots, snapshots, typing/keys/clicks, guest commands
+0.7.1 (2026-11-27): roadmap steps 1-2 done (protected VMs; any amount of command output).
+Working through ROADMAP.md one step at a time, live-testing each; next is step 3 (wait_for_vm).
+Ross doesn't mind what happens to any VM (2026-11-27).
+Before that, 0.6.1: 27 tools (power, screenshots, snapshots, typing/keys/clicks, guest commands
 and files, launch_app, create/clone/configure/delete VMs, ISOs, guest tools). 40 unit tests.
 End-to-end test PASSED 2026-11-27: "MCP Win Test" created by create_vm on the T7 and Windows 11
 installed to the desktop only through MCP tools (then guest tools, run_command, copy, launch_app),

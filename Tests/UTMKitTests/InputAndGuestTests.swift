@@ -120,3 +120,104 @@ struct AgentDownRunner: ScriptRunner {
     _ = try? UTM(runner: quiet).screenshot(running, wake: false)
     #expect(quiet.scripts.first?.contains("capture screen") == true)
 }
+
+// MARK: - Output through guest files (big output jams the agent)
+
+@Test func windowsQuotingFollowsCRuntimeRules() {
+    #expect(UTM.windowsQuote("plain") == "plain")
+    #expect(UTM.windowsQuote("") == "\"\"")
+    #expect(UTM.windowsQuote("C:\\Program Files\\x.exe") == "\"C:\\Program Files\\x.exe\"")
+    #expect(UTM.windowsQuote("say \"hi\"") == "\"say \\\"hi\\\"\"")
+    #expect(UTM.windowsQuote("ends in slash\\") == "\"ends in slash\\\\\"")
+}
+
+private func runnerScript(_ invocation: (path: String, arguments: [String])) -> String {
+    String(data: Data(base64Encoded: invocation.arguments.last!)!, encoding: .utf16LittleEndian)!
+}
+
+@Test func windowsCommandsRunThroughAFileRunner() {
+    let spool = GuestSpool(windows: true, hasInput: true, id: "abc")
+    #expect(spool.stdout == "C:\\Windows\\Temp\\utm-mcp-abc.out")
+    let cmd = UTM.spooledInvocation("echo \"it's\" & dir", shell: .cmd, arguments: [], spool: spool)
+    #expect(cmd.path == "powershell.exe")
+    let script = runnerScript(cmd)
+    #expect(script.contains("FilePath = 'cmd.exe'"))
+    #expect(script.contains("$a.ArgumentList = '/d /s /c \"echo \"it''s\" & dir\"'"))
+    #expect(script.contains("RedirectStandardOutput = 'C:\\Windows\\Temp\\utm-mcp-abc.out'"))
+    #expect(script.contains("$a.RedirectStandardInput = 'C:\\Windows\\Temp\\utm-mcp-abc.in'"))
+    #expect(script.contains("exit $p.ExitCode"))
+
+    let none = runnerScript(UTM.spooledInvocation("C:\\Tools\\app.exe", shell: .none, arguments: ["a b", "c"], spool: GuestSpool(windows: true, hasInput: false, id: "x")))
+    #expect(none.contains("FilePath = 'C:\\Tools\\app.exe'"))
+    #expect(none.contains("$a.ArgumentList = '\"a b\" c'"))
+    #expect(!none.contains("RedirectStandardInput"))
+}
+
+@Test func linuxCommandsRedirectInTheShell() {
+    let spool = GuestSpool(windows: false, hasInput: false, id: "q")
+    let sh = UTM.spooledInvocation("ls -la", shell: .sh, arguments: [], spool: spool)
+    #expect(sh.path == "/bin/sh")
+    #expect(sh.arguments == ["-c", "exec >'/tmp/utm-mcp-q.out' 2>'/tmp/utm-mcp-q.err'\nls -la"])
+    let none = UTM.spooledInvocation("/usr/bin/env", shell: .none, arguments: ["x y"], spool: spool)
+    #expect(none.arguments == ["-c", "exec >'/tmp/utm-mcp-q.out' 2>'/tmp/utm-mcp-q.err'; exec \"$0\" \"$@\"", "/usr/bin/env", "x y"])
+}
+
+/// Answers each script by what it does, so the order of guest calls doesn't matter.
+final class GuestFilesRunner: ScriptRunner, @unchecked Sendable {
+    var files: [String: Data]
+    var scripts: [String] = []
+    let result: String
+    init(files: [String: Data], result: String) { self.files = files; self.result = result }
+    func run(_ script: String) throws -> String {
+        scripts.append(script)
+        if script.contains("output capturing true") { return result }
+        if script.contains("for reading") {
+            for (path, data) in files where script.contains(path.replacingOccurrences(of: "\\", with: "\\\\")) {
+                return data.prefix(UTM.outputLimit + UTM.chunkSize).base64EncodedString()
+            }
+            throw ScriptError("no such file")
+        }
+        return ""
+    }
+}
+
+@Test func runReadsOutputFilesAndCleansUp() throws {
+    let runner = GuestFilesRunner(files: [:], result: "7\ttrue\t0\t\t")
+    let utm = UTM(runner: runner)
+    // Find the spool name the run picks by letting it run once, then answer with files.
+    _ = try utm.run("dir", shell: .cmd, timeout: 5, in: windowsVM)
+    let id = runner.scripts.first { $0.contains("output capturing") }.flatMap { script -> String? in
+        let b64 = script.components(separatedBy: "\"-EncodedCommand\", \"").last!.components(separatedBy: "\"").first!
+        let text = String(data: Data(base64Encoded: b64)!, encoding: .utf16LittleEndian)!
+        return text.components(separatedBy: "utm-mcp-").dropFirst().first?.components(separatedBy: ".").first
+    }!
+    #expect(runner.scripts.last!.contains("del"))
+
+    let big = Data(repeating: UInt8(ascii: "x"), count: 70_000)
+    let second = GuestFilesRunner(files: ["C:\\Windows\\Temp\\utm-mcp-\(id).out": big], result: "8\ttrue\t0\t\t")
+    let spool = GuestSpool(windows: true, hasInput: false, id: id)
+    let result = UTM(runner: second).collect(GuestCommandResult(pid: 8, exited: true, exitCode: 0, stdout: "", stderr: ""), spool: spool, in: windowsVM)
+    #expect(result.stdout.count == UTM.outputLimit)
+    #expect(result.note?.contains("utm-mcp-\(id).out") == true)
+    #expect(!second.scripts.contains { $0.contains("del") && $0.contains(".out") }, "long output must be kept")
+}
+
+@Test func runningCommandsSurviveARestart() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("utm-mcp-test-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let spool = GuestSpool(windows: true, hasInput: false, id: "keep")
+    SpoolRegistry(file: file).set(spool, vm: windowsVM, pid: 42)
+    // A new registry on the same file, as after utm-mcp restarts
+    #expect(SpoolRegistry(file: file).take(vm: windowsVM, pid: 42) == spool)
+    #expect(SpoolRegistry(file: file).take(vm: windowsVM, pid: 42) == nil)
+}
+
+@Test func runnerSaysPlainlyWhenAProgramIsMissing() {
+    let script = runnerScript(UTM.spooledInvocation("C:\\it's\\missing.exe", shell: .none, arguments: [], spool: GuestSpool(windows: true, hasInput: false, id: "m")))
+    #expect(script.contains("WriteLine('Couldn''t start ' + 'C:\\it''s\\missing.exe' + ': '"))
+}
+
+@Test func keepsPlainTextBetweenCLIXMLBlocks() {
+    let text = "#< CLIXML\r\nCouldn't start: file not found\r\n<Objs Version=\"1.1.0.1\" xmlns=\"x\"><Obj S=\"progress\" RefId=\"0\"><MS><I64 N=\"SourceId\">1</I64></MS></Obj></Objs>"
+    #expect(UTM.plainCLIXML(text) == "Couldn't start: file not found\n")
+}

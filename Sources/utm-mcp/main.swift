@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.7.0"
+let version = "0.7.1"
 let utm = UTM()
 
 /// --protect and --read-only, fixed for the life of the process so Claude can't change them.
@@ -183,7 +183,7 @@ let tools: [Tool] = [
     Tool(
         name: "run_command",
         title: "Run command in guest",
-        description: "Run a command inside the VM through its guest agent and return the exit code, stdout and stderr. Needs the VM running with UTM's guest tools (Windows) or qemu-guest-agent (Linux). On Windows it runs as SYSTEM in the background, not in the signed-in user's desktop session: it can't show windows, and per-user settings (HKCU, the user's profile) need type_text/press_keys instead. If it's still running after wait_seconds, you get its pid for check_command.",
+        description: "Run a command inside the VM through its guest agent and return the exit code, stdout and stderr. Needs the VM running with UTM's guest tools (Windows) or qemu-guest-agent (Linux). On Windows it runs as SYSTEM in the background, not in the signed-in user's desktop session: it can't show windows, and per-user settings (HKCU, the user's profile) need type_text/press_keys instead. If it's still running after wait_seconds, you get its pid for check_command. Any amount of output is fine: it goes through a file in the guest, and past 60 KB the result says where the full output is.",
         inputSchema: schema([
             "vm": vmArgument(),
             "command": .object(["type": "string", "description": "The script or command line. With shell none, the executable's full path or a name on the guest's PATH."]),
@@ -193,7 +193,7 @@ let tools: [Tool] = [
                 "description": "powershell or cmd on Windows, sh on Linux, none to run an executable directly with arguments.",
             ]),
             "arguments": .object(["type": "array", "items": .object(["type": "string"]), "description": "Arguments, only with shell none."]),
-            "input": .object(["type": "string", "description": "Text to send to the command's standard input."]),
+            "input": .object(["type": "string", "description": "Text to send to the command's standard input. In PowerShell read it with [Console]::In.ReadToEnd() ($input stays empty)."]),
             "wait_seconds": .object(["type": "integer", "minimum": 0, "maximum": 1800, "description": "How long to wait for it to finish. Defaults to 120."]),
         ], required: ["vm", "command", "shell"]),
         annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false)
@@ -397,6 +397,7 @@ func describe(_ result: GuestCommandResult) -> String {
     }
     if !result.stdout.isEmpty { lines.append("stdout:\n" + clip(result.stdout)) }
     if !result.stderr.isEmpty { lines.append("stderr:\n" + clip(result.stderr)) }
+    if let note = result.note { lines.append(note) }
     if result.exited && result.stdout.isEmpty && result.stderr.isEmpty { lines.append("(no output)") }
     return lines.joined(separator: "\n\n")
 }

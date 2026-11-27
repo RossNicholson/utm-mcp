@@ -18,6 +18,8 @@ public struct GuestCommandResult: Equatable, Sendable, Codable {
     public let exitCode: Int?
     public let stdout: String
     public let stderr: String
+    /// Anything else worth saying, e.g. that output was too long and where the rest is.
+    public var note: String? = nil
 }
 
 extension UTM {
@@ -29,9 +31,7 @@ extension UTM {
             // The user's script runs as its own script block so error messages quote only their code.
             let quoted = command.replacingOccurrences(of: "'", with: "''")
             let script = "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; . ([ScriptBlock]::Create('\(quoted)'))"
-            var utf16 = Data()
-            for unit in script.utf16 { utf16.append(contentsOf: [UInt8(unit & 0xFF), UInt8(unit >> 8)]) }
-            return ("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", utf16.base64EncodedString()])
+            return ("powershell.exe", encodedPowerShell(script))
         case .cmd:
             return ("cmd.exe", ["/d", "/s", "/c", command])
         case .sh:
@@ -42,17 +42,26 @@ extension UTM {
     }
 
     /// Runs a command through the guest agent and waits up to `timeout` seconds for it to finish.
+    /// Output goes through files in the guest (see `GuestSpool`), so any amount of it is safe.
     public func run(_ command: String, shell: GuestShell, arguments: [String] = [], input: String? = nil,
                     timeout: TimeInterval, in vm: VirtualMachine) throws -> GuestCommandResult {
-        let (path, args) = Self.invocation(command, shell: shell, arguments: arguments)
+        let spool = GuestSpool(windows: try guestIsWindows(shell: shell, command: command, in: vm), hasInput: input != nil)
+        if let input, let path = spool.stdin {
+            try writeGuestFile(path, data: Data(input.utf8), append: false, in: vm)
+        }
+        let (path, args) = Self.spooledInvocation(command, shell: shell, arguments: arguments, spool: spool)
         let argList = args.isEmpty ? "" : " with arguments {\(args.map(appleScriptLiteral).joined(separator: ", "))}"
-        let stdin = input.map { " using input \(appleScriptLiteral(Data($0.utf8).base64EncodedString())) base64 encoding true" } ?? ""
         let output = try guestScript(vm, timeout: timeout + 60, """
-            set p to execute vm at \(appleScriptLiteral(path))\(argList)\(stdin) output capturing true
+            set p to execute vm at \(appleScriptLiteral(path))\(argList) output capturing true
                     set pid to id of p
                     \(Self.pollScript(timeout: timeout))
             """)
-        return try Self.parseResult(output)
+        let result = try Self.parseResult(output)
+        guard result.exited else {
+            SpoolRegistry.shared.set(spool, vm: vm, pid: result.pid)
+            return result
+        }
+        return collect(result, spool: spool, in: vm)
     }
 
     /// Checks on a command that was still running when run_command returned.
@@ -67,7 +76,14 @@ extension UTM {
         } catch let error as ScriptError where error.message.contains("does not exist") {
             throw ScriptError("The guest has no command with pid \(pid) waiting. Its result was already returned once (the guest forgets it then), or the VM restarted. (\(error.message))")
         }
-        return try Self.parseResult(output)
+        let result = try Self.parseResult(output)
+        guard result.exited else { return result }
+        if let spool = SpoolRegistry.shared.take(vm: vm, pid: pid) {
+            return collect(result, spool: spool, in: vm)
+        }
+        var lost = result
+        lost.note = "utm-mcp has no record of where this command's output went: look for C:\\Windows\\Temp\\utm-mcp-*.out (Windows) or /tmp/utm-mcp-*.out (Linux) in the guest."
+        return lost
     }
 
     /// Polls `p` until it exits or `timeout` passes, then returns pid, exited, exit code, stdout, stderr (base64).
@@ -106,7 +122,13 @@ extension UTM {
 
     /// Base64 from the guest agent as text: UTF-8 if it is, otherwise Windows-1252 (cmd's usual output).
     static func decodeGuestText(_ base64: String) -> String {
-        guard let data = Data(base64Encoded: base64), !data.isEmpty else { return "" }
+        guard let data = Data(base64Encoded: base64) else { return "" }
+        return decodeGuestData(data)
+    }
+
+    /// Guest output bytes as text, the same way as `decodeGuestText`.
+    static func decodeGuestData(_ data: Data) -> String {
+        guard !data.isEmpty else { return "" }
         let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252) ?? String(decoding: data, as: UTF8.self)
         return plainCLIXML(text).replacingOccurrences(of: "\r\n", with: "\n")
     }
@@ -116,7 +138,11 @@ extension UTM {
         guard let start = text.range(of: "#< CLIXML") else { return text }
         let before = String(text[..<start.lowerBound])
         let xml = String(text[start.upperBound...])
-        var lines = ""
+        // Plain text written straight to stderr ([Console]::Error) sits between the <Objs> blocks.
+        let objs = try! NSRegularExpression(pattern: "<Objs[ >].*?</Objs>", options: [.dotMatchesLineSeparators])
+        let plain = objs.stringByReplacingMatches(in: xml, range: NSRange(xml.startIndex..., in: xml), withTemplate: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var lines = plain.isEmpty ? "" : plain + "\n"
         // Each <S S="Error">…</S> (or Warning, Verbose…) holds a piece of text
         let pattern = try! NSRegularExpression(pattern: "<S S=\"[A-Za-z]+\">(.*?)</S>", options: [.dotMatchesLineSeparators])
         for match in pattern.matches(in: xml, range: NSRange(xml.startIndex..., in: xml)) {

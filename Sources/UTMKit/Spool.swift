@@ -1,0 +1,181 @@
+import Foundation
+
+/// Files in the guest that a command's stdout and stderr (and stdin, if given) go through.
+///
+/// The guest agent returns a command's whole output in one message, and much over ~20 KB jams
+/// the Windows agent until the VM restarts (UTM 5.0.9), just like a big single file read. So
+/// run_command sends output to these files and reads them back in `chunkSize` pieces.
+public struct GuestSpool: Equatable, Sendable, Codable {
+    public let windows: Bool
+    public let stdout: String
+    public let stderr: String
+    public let stdin: String?
+
+    public init(windows: Bool, hasInput: Bool, id: String = UUID().uuidString.prefix(12).lowercased()) {
+        self.windows = windows
+        let base = windows ? "C:\\Windows\\Temp\\utm-mcp-\(id)" : "/tmp/utm-mcp-\(id)"
+        stdout = base + ".out"
+        stderr = base + ".err"
+        stdin = hasInput ? base + ".in" : nil
+    }
+
+    var files: [String] { [stdout, stderr] + (stdin.map { [$0] } ?? []) }
+}
+
+/// Spools of commands still running when run_command returned, for check_command. Kept in a
+/// file on the Mac so a restarted utm-mcp (or another one) can still find the output.
+final class SpoolRegistry: @unchecked Sendable {
+    static let shared = SpoolRegistry(file: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("utm-mcp/running-commands.json"))
+
+    let file: URL
+    private let lock = NSLock()
+
+    init(file: URL) { self.file = file }
+
+    private func load() -> [String: GuestSpool] {
+        guard let data = try? Data(contentsOf: file) else { return [:] }
+        return (try? JSONDecoder().decode([String: GuestSpool].self, from: data)) ?? [:]
+    }
+
+    private func save(_ spools: [String: GuestSpool]) {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(spools).write(to: file, options: .atomic)
+    }
+
+    func set(_ spool: GuestSpool, vm: VirtualMachine, pid: Int) {
+        lock.withLock {
+            var spools = load()
+            spools["\(vm.id)#\(pid)"] = spool
+            save(spools)
+        }
+    }
+
+    func take(vm: VirtualMachine, pid: Int) -> GuestSpool? {
+        lock.withLock {
+            var spools = load()
+            let spool = spools.removeValue(forKey: "\(vm.id)#\(pid)")
+            if spool != nil { save(spools) }
+            return spool
+        }
+    }
+}
+
+extension UTM {
+    /// Output shown per stream. More than this stays in the guest file, which the result names.
+    static let outputLimit = 60_000
+
+    /// powershell.exe arguments running `script`, passed as UTF-16LE base64 so nothing needs quoting.
+    static func encodedPowerShell(_ script: String) -> [String] {
+        var utf16 = Data()
+        for unit in script.utf16 { utf16.append(contentsOf: [UInt8(unit & 0xFF), UInt8(unit >> 8)]) }
+        return ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", utf16.base64EncodedString()]
+    }
+
+    /// One argument quoted for a Windows command line (the rules CommandLineToArgvW and the C runtime use).
+    static func windowsQuote(_ argument: String) -> String {
+        if !argument.isEmpty && !argument.contains(where: { " \t\n\u{0B}\"".contains($0) }) { return argument }
+        var quoted = "\""
+        var slashes = 0
+        for character in argument {
+            if character == "\\" { slashes += 1; continue }
+            if character == "\"" {
+                quoted += String(repeating: "\\", count: slashes * 2 + 1) + "\""
+            } else {
+                quoted += String(repeating: "\\", count: slashes) + String(character)
+            }
+            slashes = 0
+        }
+        return quoted + String(repeating: "\\", count: slashes * 2) + "\""
+    }
+
+    /// Executable and arguments that run `command` with its output going to `spool`'s files.
+    static func spooledInvocation(_ command: String, shell: GuestShell, arguments: [String], spool: GuestSpool) -> (path: String, arguments: [String]) {
+        func sh(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        guard spool.windows else {
+            let redirect = "exec >\(sh(spool.stdout)) 2>\(sh(spool.stderr))" + (spool.stdin.map { " <\(sh($0))" } ?? "")
+            if shell == .none {
+                return ("/bin/sh", ["-c", redirect + "; exec \"$0\" \"$@\"", command] + arguments)
+            }
+            return ("/bin/sh", ["-c", redirect + "\n" + command])
+        }
+
+        // A small PowerShell runner starts the real command with its output redirected to files.
+        // The command line is built exactly as the guest agent would have, and cmd gets its
+        // command verbatim (cmd /s /c strips only the outer quotes).
+        let child = invocation(command, shell: shell, arguments: arguments)
+        let commandLine = shell == .cmd
+            ? "/d /s /c \"\(command)\""
+            : child.arguments.map(windowsQuote).joined(separator: " ")
+        func ps(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "''") + "'" }
+        var lines = [
+            "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'",
+            "$a = @{ FilePath = \(ps(child.path)); RedirectStandardOutput = \(ps(spool.stdout)); RedirectStandardError = \(ps(spool.stderr)); NoNewWindow = $true; PassThru = $true }",
+        ]
+        if !commandLine.isEmpty { lines.append("$a.ArgumentList = \(ps(commandLine))") }
+        if let stdin = spool.stdin { lines.append("$a.RedirectStandardInput = \(ps(stdin))") }
+        lines += [
+            "try { $p = Start-Process @a } catch { [Console]::Error.WriteLine('Couldn''t start ' + \(ps(child.path)) + ': ' + ($_.Exception.Message -replace '^This command cannot be run due to the error: ', '')); exit 1 }",
+            "$null = $p.Handle",  // keeps the handle so ExitCode is still readable after it exits
+            "$p.WaitForExit()",
+            "exit $p.ExitCode",
+        ]
+        return ("powershell.exe", encodedPowerShell(lines.joined(separator: "\n")))
+    }
+
+    /// Whether the command runs in a Windows guest. Only shell none needs to look.
+    func guestIsWindows(shell: GuestShell, command: String, in vm: VirtualMachine) throws -> Bool {
+        switch shell {
+        case .powershell, .cmd: return true
+        case .sh: return false
+        case .none:
+            let lower = command.lowercased()
+            if command.contains("\\") || command.dropFirst().hasPrefix(":")
+                || [".exe", ".com", ".bat", ".cmd"].contains(where: lower.hasSuffix) { return true }
+            if command.hasPrefix("/") { return false }
+            let answer = try guestScript(vm, timeout: 60, """
+                try
+                            set f to open file vm at "C:\\\\Windows\\\\win.ini" for reading
+                            close f
+                            return "windows"
+                        on error
+                            return "other"
+                        end try
+                """)
+            return answer == "windows"
+        }
+    }
+
+    /// Reads a finished command's output files into its result, then deletes them unless the
+    /// output was too long to show in full.
+    func collect(_ result: GuestCommandResult, spool: GuestSpool, in vm: VirtualMachine) -> GuestCommandResult {
+        var notes: [String] = []
+        var keep = false
+        func read(_ path: String, _ name: String) -> String {
+            guard let data = try? readGuestFile(path, maxBytes: Self.outputLimit, in: vm), !data.isEmpty else { return "" }
+            if data.count > Self.outputLimit {
+                keep = true
+                notes.append("\(name) is longer than \(Self.outputLimit / 1000) KB: the start is shown. All of it is in \(path) in the guest (copy_from_guest it to read the rest).")
+                return Self.decodeGuestData(data.prefix(Self.outputLimit))
+            }
+            return Self.decodeGuestData(data)
+        }
+        let stdout = read(spool.stdout, "stdout")
+        let stderr = read(spool.stderr, "stderr")
+        removeGuestFiles(keep ? spool.stdin.map { [$0] } ?? [] : spool.files, windows: spool.windows, in: vm)
+        // The runner's own output, e.g. PowerShell saying the program wasn't found.
+        func join(_ a: String, _ b: String) -> String { a.isEmpty ? b : b.isEmpty ? a : a + "\n" + b }
+        return GuestCommandResult(pid: result.pid, exited: result.exited, exitCode: result.exitCode,
+                                  stdout: join(stdout, result.stdout), stderr: join(stderr, result.stderr),
+                                  note: notes.isEmpty ? nil : notes.joined(separator: "\n"))
+    }
+
+    /// Deletes guest files without waiting for it to finish.
+    func removeGuestFiles(_ paths: [String], windows: Bool, in vm: VirtualMachine) {
+        guard !paths.isEmpty else { return }
+        let (path, arguments) = windows
+            ? ("cmd.exe", ["/d", "/c", "del", "/q"] + paths)
+            : ("/bin/rm", ["-f"] + paths)
+        _ = try? guestScript(vm, timeout: 60, "execute vm at \(appleScriptLiteral(path)) with arguments {\(arguments.map(appleScriptLiteral).joined(separator: ", "))}")
+    }
+}

@@ -8,10 +8,10 @@ commit, then move on. Order agreed with Ross on 2026-11-27.
 
 ## Next up, in order
 
-1. ✅ **Protected VMs** — VMs named at launch (`--protect`) can be looked at but not changed:
+1. ✔︎ DONE 0.7.0 — ✅ **Protected VMs** — VMs named at launch (`--protect`) can be looked at but not changed:
    no stopping, restoring, deleting, typing or commands. Plus `--read-only` for everything.
-2. ✅ **Large command output** — check that big stdout doesn't jam the guest agent like a big file
-   read does; if it does, spool it to a file in the guest and read it in pieces.
+2. ✔︎ DONE 0.7.1 — ✅ **Large command output** — 50 KB of stdout jammed the agent, so output now goes
+   through files in the guest, read in pieces; tested up to 1 MB.
 3. ✅ **wait_for_vm** — wait until a VM is running, its guest agent answers, or it has stopped.
 4. 🟡 **Find text on screen** — read screenshots with the Mac's Vision text recognition and return
    where words are, so Claude can click "Install" by name. Plus **wait_for_text**.
