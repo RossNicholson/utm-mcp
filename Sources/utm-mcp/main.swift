@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.20.0"
+let version = "0.21.0"
 let utm = UTM()
 
 if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {
@@ -233,6 +233,38 @@ let tools: [Tool] = [
         ], required: ["vm"]),
         annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
     ),
+    Tool(
+        name: "find_elements",
+        title: "Find controls by name",
+        description: "Windows guests: list the controls on the signed-in user's desktop (buttons, text fields, menu items, checkboxes, tabs, list items...) from Windows UI Automation, the accessibility view of the screen: each one's name, type, automation id, window, whether it's enabled, what it can do, and its box in screenshot pixels. More reliable than reading the screen for finding a control, and it finds controls with no visible text (icons with a name). Narrow it with name, control_type and window: a whole desktop can hold thousands. Needs someone signed in and the guest agent; takes a few seconds.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "name": .object(["type": "string", "description": "Part of the control's name (its label or accessible name), any case."]),
+            "control_type": .object(["type": "string", "enum": .array(UTM.controlTypes.map { .string($0) }), "description": "Only controls of this type."]),
+            "window": .object(["type": "string", "description": "Part of the window title to look in, e.g. 'Settings'. Defaults to every window, the taskbar and the desktop."]),
+            "limit": .object(["type": "integer", "minimum": 1, "maximum": 200, "description": "Most to return, best matches (exact names) first. Defaults to 30."]),
+            "elevated": .object(["type": "boolean", "description": "Look as administrator, needed to see inside windows that run as administrator. Defaults to false."]),
+        ], required: ["vm"]),
+        annotations: .init(readOnlyHint: true, openWorldHint: false)
+    ),
+
+    Tool(
+        name: "click_element",
+        title: "Click a control by name",
+        description: "Windows guests: find a control with UI Automation (like find_elements) and act on it: click (default) moves the mouse to its middle and clicks, as a person would; invoke presses it without the mouse (buttons, checkboxes, menu items, tree nodes), even when it's covered; focus gives it keyboard focus; set_value fills a text field with value directly (any characters, no typing). If several match, it lists them; say which with match (or narrow with control_type and window). An exact name match is picked over partial ones.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "name": .object(["type": "string", "description": "The control's name, or part of it."]),
+            "control_type": .object(["type": "string", "enum": .array(UTM.controlTypes.map { .string($0) }), "description": "Only controls of this type, e.g. Button or Edit."]),
+            "window": .object(["type": "string", "description": "Part of the window title to look in."]),
+            "match": .object(["type": "integer", "minimum": 1, "maximum": 1000, "description": "Which match to use when several are found, counting from 1 in the order listed."]),
+            "action": .object(["type": "string", "enum": .array(UIAction.allCases.map { .string($0.rawValue) }), "description": "click (default), invoke, focus or set_value."]),
+            "value": .object(["type": "string", "description": "set_value: the text to put in the field."]),
+            "elevated": .object(["type": "boolean", "description": "Act as administrator, needed for windows that run as administrator. Defaults to false."]),
+        ], required: ["vm"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
+    ),
+
     Tool(
         name: "mouse",
         title: "Move, drag or scroll",
@@ -908,6 +940,42 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         guard !combos.isEmpty else { throw ScriptError("Missing keys, e.g. [\"win+r\"].") }
         try utm.press(combos, on: vm)
         return text("Pressed \(combos.joined(separator: ", ")) in \(vm.name).")
+
+    case "find_elements", "click_element":
+        let vm = try requireVM(params.arguments)
+        let a = params.arguments
+        func optional(_ key: String) -> String? { a?[key]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } }
+        let search = UISearch(name: optional("name"), controlType: optional("control_type"), window: optional("window"))
+        let elevated = a?["elevated"]?.boolValue ?? false
+        if params.name == "find_elements" {
+            let limit = try intArgument(a, "limit", in: 1...200) ?? 30
+            let result = try utm.uiAutomation(search, limit: limit, elevated: elevated, in: vm)
+            if result.total == 0 {
+                let hint = search.window.map { "No window title contains \"\($0)\", or nothing in it matches" } ?? "Nothing matches"
+                return text("\(hint)\(result.timedOut ? " (the search stopped after 25 s; narrow it with window)" : ""). Try fewer filters, or take a screenshot.")
+            }
+            let more = result.total > result.elements.count ? " (showing \(result.elements.count); narrow with name, control_type or window, or raise limit)" : ""
+            return try structured(result.elements, message: "\(result.total) control\(result.total == 1 ? "" : "s") in \(vm.name)\(more)\(result.timedOut ? "; the search stopped after 25 s, so there may be more" : ""), positions in screenshot pixels:\n" + (try jsonText(result.elements)))
+        }
+        guard search.name != nil || search.controlType != nil else { throw ScriptError("Say which control: name, control_type or both.") }
+        let rawAction = optional("action") ?? "click"
+        guard let action = UIAction(rawValue: rawAction) else { throw ScriptError("Unknown action \"\(rawAction)\". Use click, invoke, focus or set_value.") }
+        let value = a?["value"]?.stringValue
+        if action == .setValue && value == nil { throw ScriptError("set_value needs value.") }
+        let result = try utm.uiAutomation(search, limit: 20, action: action, pick: try intArgument(a, "match", in: 1...1000), value: value, elevated: elevated, in: vm)
+        guard let acted = result.acted else {
+            if result.total == 0 { return text("No control matches in \(vm.name). find_elements lists what's there.", isError: true) }
+            return text("\(result.total) controls match; say which with match (or narrow with control_type or window):\n" + result.elements.enumerated().map {
+                "\($0.offset + 1): \($0.element.type) \"\($0.element.name)\" in \"\($0.element.window)\" at (\($0.element.centerX), \($0.element.centerY))"
+            }.joined(separator: "\n"), isError: true)
+        }
+        let did = switch action {
+        case .click: "Clicked"
+        case .invoke: "Pressed (invoke)"
+        case .focus: "Focused"
+        case .setValue: "Set the value of"
+        }
+        return text("\(did) \(acted.type) \"\(acted.name)\" in \"\(acted.window)\" at (\(acted.centerX), \(acted.centerY)) in \(vm.name).\(acted.enabled ? "" : " It's disabled, so it may not have responded.")")
 
     case "mouse":
         let vm = try requireVM(params.arguments)

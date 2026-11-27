@@ -30,7 +30,7 @@ public struct Policy: Equatable, Sendable {
     /// offered with --read-only.
     public static let lookingTools: Set<String> = [
         "list_vms", "get_vm", "screenshot", "list_snapshots",
-        "read_guest_file", "check_command", "wait_for_vm", "find_text",
+        "read_guest_file", "check_command", "wait_for_vm", "find_text", "find_elements",
     ]
 
     /// Also allowed on a protected VM: they read it, or add something without changing what's

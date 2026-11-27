@@ -48,7 +48,7 @@ D. ✅ 0.18.0 **Tool surface** — get_vm; clearer create_vm options; arguments 
 E. ✅ 0.19.0 **Folders** — copy_to_guest/copy_from_guest/end_sandbox collect take whole folders.
 F. ✅ 0.20.0 **Pointer and typing** — scaled screenshots (click in screenshot pixels); scroll, drag
    and move in Windows; type via the guest clipboard (any keyboard layout).
-G. 🟡 **Click by name** — Windows UI Automation: find and click controls by name.
+G. ✅ 0.21.0 **Click by name** — Windows UI Automation: find and click controls by name.
 H. 🟡 **More images and diagnostics** — Debian and Fedora cloud images; collect_diagnostics
    (crash dumps, event log, dxdiag / journal).
 I. 🟡 **Launch housekeeping** — LICENSE, README (install, limits, ISO link), public-ready
