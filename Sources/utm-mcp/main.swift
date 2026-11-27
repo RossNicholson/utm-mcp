@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.4.0"
+let version = "0.5.0"
 let utm = UTM()
 
 // MARK: Tool definitions
@@ -248,6 +248,76 @@ let tools: [Tool] = [
         inputSchema: schema(["vm": vmArgument()], required: ["vm"]),
         annotations: .init(readOnlyHint: true, openWorldHint: false)
     ),
+    Tool(
+        name: "create_vm",
+        title: "Create VM",
+        description: "Create a new QEMU VM in UTM, stopped, ready to install from an ISO. os windows11 sets it up like UTM's Windows wizard (TPM 2.0, UEFI, NVMe disk, local-time clock, 3D-capable display) and mounts UTM's guest tools (downloaded first if needed), which also hold an answer file that lets Windows 11 install without the TPM/Secure Boot checks. After start_vm, a Windows ISO shows 'Press any key to boot from CD or DVD' for a few seconds: press_keys enter straight away, then drive the installer with screenshot_vm, click and type_text. linux uses a VirtIO disk and display; other is a plain disk.",
+        inputSchema: schema([
+            "name": .object(["type": "string", "description": "Name for the VM."]),
+            "os": .object([
+                "type": "string",
+                "enum": .array(GuestOS.allCases.map { .string($0.rawValue) }),
+                "description": "windows11, linux or other.",
+            ]),
+            "iso": .object(["type": "string", "description": "Path on the Mac of the installer ISO (~ is allowed). Optional; set it later with set_iso."]),
+            "memory_mb": .object(["type": "integer", "minimum": 512, "description": "RAM in MiB. Defaults to 8192 for windows11, 4096 otherwise."]),
+            "cpu_cores": .object(["type": "integer", "minimum": 1, "maximum": 64, "description": "CPU cores. Defaults to 4."]),
+            "disk_gb": .object(["type": "integer", "minimum": 1, "description": "Disk size in GiB; the file only grows as it's used. Defaults to 128 for windows11, 64 otherwise."]),
+            "architecture": .object(["type": "string", "description": "QEMU architecture. Defaults to aarch64 (native and fast on Apple silicon); x86_64 is emulated and slow."]),
+            "folder": .object(["type": "string", "description": "Folder on the Mac to keep the VM in, e.g. an external drive. Omit to use UTM's own storage."]),
+        ], required: ["name", "os"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true)
+    ),
+    Tool(
+        name: "clone_vm",
+        title: "Clone VM",
+        description: "Copy a stopped VM, disks and snapshots included, under a new name with its own UUID and MAC address. With folder, the copy goes straight there. Big VMs take a while. Removable media (ISOs) aren't carried over.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "name": .object(["type": "string", "description": "Name for the copy."]),
+            "folder": .object(["type": "string", "description": "Folder on the Mac for the copy. Omit to use UTM's own storage."]),
+        ], required: ["vm", "name"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
+    ),
+    Tool(
+        name: "delete_vm",
+        title: "Delete VM",
+        description: "Delete a stopped VM and all its data (disks, snapshots), wherever it's stored. It can't be undone.",
+        inputSchema: schema(["vm": vmArgument()], required: ["vm"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false)
+    ),
+    Tool(
+        name: "configure_vm",
+        title: "Configure VM",
+        description: "Change a stopped VM's name, memory, CPU cores or notes, or grow its disk (disks can't shrink; the guest OS then has to extend its partition). Leave out what shouldn't change.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "name": .object(["type": "string", "description": "New name."]),
+            "memory_mb": .object(["type": "integer", "minimum": 512, "description": "RAM in MiB."]),
+            "cpu_cores": .object(["type": "integer", "minimum": 0, "maximum": 64, "description": "CPU cores (0 = UTM's default for this Mac)."]),
+            "notes": .object(["type": "string", "description": "Notes shown in UTM."]),
+            "disk_gb": .object(["type": "integer", "minimum": 1, "description": "New, larger size of the main disk in GiB."]),
+        ], required: ["vm"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false)
+    ),
+    Tool(
+        name: "set_iso",
+        title: "Insert ISO",
+        description: "Put an ISO (installer, drivers…) in a stopped VM's removable CD/USB drive, replacing what was there.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "iso": .object(["type": "string", "description": "Path on the Mac of the ISO (~ is allowed)."]),
+            "drive": .object(["type": "integer", "minimum": 1, "description": "Which removable drive, counting from 1. Defaults to 1."]),
+        ], required: ["vm", "iso"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false)
+    ),
+    Tool(
+        name: "install_guest_tools",
+        title: "Install guest tools",
+        description: "Mount UTM's Windows guest tools in an empty removable drive of a QEMU VM, downloading the latest first if needed. In Windows, run utm-guest-tools.exe from that drive (or it runs from the answer file during a fresh install). They give the guest agent that run_command and the file tools need, plus clipboard sharing and display drivers.",
+        inputSchema: schema(["vm": vmArgument()], required: ["vm"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true)
+    ),
 ]
 
 // MARK: Tool calls
@@ -285,6 +355,11 @@ func hostPath(_ arguments: [String: Value]?, _ key: String) throws -> String {
     let path = (try requireString(arguments, key) as NSString).expandingTildeInPath
     guard path.hasPrefix("/") else { throw ScriptError("\(key) must be a full path on the Mac, like ~/Downloads/app.exe.") }
     return path
+}
+
+func optionalHostPath(_ arguments: [String: Value]?, _ key: String) throws -> String? {
+    guard let raw = arguments?[key]?.stringValue, !raw.isEmpty else { return nil }
+    return try hostPath(arguments, key)
 }
 
 func describe(_ result: GuestCommandResult) -> String {
@@ -502,6 +577,72 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         let vm = try requireVM(params.arguments)
         let ips = try utm.ipAddresses(of: vm)
         return text(ips.isEmpty ? "\(vm.name) reports no IP addresses." : ips.joined(separator: "\n"))
+
+    case "create_vm":
+        let name = try requireString(params.arguments, "name")
+        let rawOS = try requireString(params.arguments, "os")
+        guard let os = GuestOS(rawValue: rawOS) else { throw ScriptError("Unknown os \"\(rawOS)\". Use windows11, linux or other.") }
+        let iso = try optionalHostPath(params.arguments, "iso")
+        let folder = try optionalHostPath(params.arguments, "folder")
+        let spec = NewVM(
+            name: name, os: os, iso: iso,
+            memoryMiB: params.arguments?["memory_mb"]?.intValue ?? (os == .windows11 ? 8192 : 4096),
+            cpuCores: params.arguments?["cpu_cores"]?.intValue ?? 4,
+            diskGiB: params.arguments?["disk_gb"]?.intValue ?? (os == .windows11 ? 128 : 64),
+            architecture: params.arguments?["architecture"]?.stringValue ?? "aarch64",
+            folder: folder)
+        let vm = try utm.createVM(spec)
+        let path = (try? utm.bundlePath(of: vm)) ?? "UTM's storage"
+        var next = "Start it with start_vm."
+        if os == .windows11 && iso != nil {
+            next = "Start it with start_vm and press_keys [\"enter\"] within a few seconds, at 'Press any key to boot from CD or DVD'. Then follow the installer with screenshot_vm."
+        }
+        return text("Created \(vm.name) (\(vm.id)) at \(path)\(iso.map { " with \(($0 as NSString).lastPathComponent) inserted" } ?? "")\(os == .windows11 ? " and UTM's guest tools mounted" : ""). \(next)")
+
+    case "clone_vm":
+        let vm = try requireVM(params.arguments)
+        let copy = try utm.clone(vm, as: try requireString(params.arguments, "name"), toFolder: try optionalHostPath(params.arguments, "folder"))
+        let path = (try? utm.bundlePath(of: copy)) ?? "UTM's storage"
+        return text("Cloned \(vm.name) as \(copy.name) (\(copy.id)) at \(path).")
+
+    case "delete_vm":
+        let vm = try requireVM(params.arguments)
+        let path = (try? utm.bundlePath(of: vm)) ?? ""
+        try utm.deleteVM(vm)
+        return text("Deleted \(vm.name)\(path.isEmpty ? "" : " and its files at \(path)").")
+
+    case "configure_vm":
+        let vm = try requireVM(params.arguments)
+        guard vm.status == "stopped" else { throw ScriptError("\(vm.name) has to be stopped to change its settings. Use stop_vm first.") }
+        let args = params.arguments
+        var changed: [String] = []
+        let name = args?["name"]?.stringValue, memory = args?["memory_mb"]?.intValue
+        let cores = args?["cpu_cores"]?.intValue, notes = args?["notes"]?.stringValue
+        if name != nil || memory != nil || cores != nil || notes != nil {
+            try utm.configure(vm, name: name, memoryMiB: memory, cpuCores: cores, notes: notes)
+            if let name { changed.append("name \(name)") }
+            if let memory { changed.append("memory \(memory) MiB") }
+            if let cores { changed.append("\(cores) CPU cores") }
+            if notes != nil { changed.append("notes") }
+        }
+        if let disk = args?["disk_gb"]?.intValue {
+            try utm.growDisk(vm, toGiB: disk)
+            changed.append("disk \(disk) GiB (extend the partition inside the guest to use it)")
+        }
+        guard !changed.isEmpty else { throw ScriptError("Nothing to change: give name, memory_mb, cpu_cores, notes or disk_gb.") }
+        return text("Updated \(vm.name): \(changed.joined(separator: ", ")).")
+
+    case "set_iso":
+        let vm = try requireVM(params.arguments)
+        guard vm.status == "stopped" else { throw ScriptError("\(vm.name) has to be stopped to change its drives. Use stop_vm first.") }
+        let iso = try hostPath(params.arguments, "iso")
+        try utm.setISO(iso, of: vm, drive: params.arguments?["drive"]?.intValue ?? 1)
+        return text("Inserted \((iso as NSString).lastPathComponent) in \(vm.name).")
+
+    case "install_guest_tools":
+        let vm = try requireVM(params.arguments)
+        try utm.installGuestTools(vm)
+        return text("UTM's guest tools are mounted in \(vm.name)\(vm.status == "stopped" ? " (it gets them at its next start)" : ""). In Windows, run utm-guest-tools.exe from that drive.")
 
     default:
         return text("Unknown tool \(params.name).", isError: true)

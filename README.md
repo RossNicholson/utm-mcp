@@ -69,14 +69,20 @@ Any app that speaks MCP over stdio can use it the same way: Claude Desktop, Curs
 | `read_guest_file` / `write_guest_file` | Reads or writes a text file inside the VM (UTF-8). |
 | `copy_to_guest` / `copy_from_guest` | Copies any file between your Mac and the VM: an installer in, a log or build out. |
 | `get_vm_ip` | The VM's IP addresses, to reach a server running inside it. |
+| `create_vm` | Makes a new VM ready to install from an ISO, in UTM's storage or a folder you choose (an external drive, say). `windows11` sets it up like UTM's own Windows wizard: TPM 2.0, UEFI, NVMe disk, 3D-capable display, and UTM's guest tools mounted. `linux` and `other` too. |
+| `clone_vm` | Copies a stopped VM, disks and snapshots included, with its own UUID and MAC address. With a folder, the copy goes straight there. |
+| `configure_vm` | Changes a stopped VM's name, memory, CPU cores or notes, or grows its disk. |
+| `set_iso` | Puts an ISO in a stopped VM's CD/USB drive. |
+| `install_guest_tools` | Mounts UTM's Windows guest tools in the VM, downloading the latest first if needed. |
+| `delete_vm` | Deletes a stopped VM and all its files. Destructive. |
+
+Snapshots, VM settings and the file tools are all within reach of one chat: *"make a Windows 11 VM on my external drive, install it, then install my app's MSI and tell me if it starts"*.
 
 VMs and snapshots can be named by name (any capitalisation) or UUID. If a name doesn't match, the error lists the ones that do exist.
 
 **Snapshots and 3D graphics:** UTM can't snapshot a running VM that uses GPU acceleration (for example Windows with the experimental DirectX driver). Stop it first; `create_snapshot` says so if you forget. Snapshots of a stopped VM hold only its disks, so restoring one boots the VM rather than resuming it.
 
 The guest tools (`run_command` to `get_vm_ip`) need the VM running with a guest agent: UTM's guest tools on Windows, `qemu-guest-agent` on Linux. On Windows, commands run as SYSTEM in the background, so they can't open windows on your desktop or change your own user's settings; use the typing and clicking tools for those.
-
-**Coming next:** creating, cloning and deleting VMs, including Windows 11 with UTM's guest tools.
 
 ## How it works
 
