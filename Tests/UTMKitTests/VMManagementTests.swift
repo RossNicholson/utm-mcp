@@ -71,3 +71,15 @@ import Testing
     #expect(runner.scripts[0].contains("set end of newDrives to {id:(id of d)}"))
     #expect(runner.scripts[0].contains("update configuration vm with {drives:newDrives}"))
 }
+
+@Test func readsQcow2Sizes() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("disk-\(UUID()).qcow2")
+    defer { try? FileManager.default.removeItem(at: file) }
+    var header = Data([0x51, 0x46, 0x49, 0xFB]) + Data(repeating: 0, count: 20)
+    let size: UInt64 = 32 * 1_073_741_824
+    header += withUnsafeBytes(of: size.bigEndian) { Data($0) }
+    try header.write(to: file)
+    #expect(UTM.qcow2Size(atPath: file.path) == Int64(size))
+    try Data("not a disk at all, just some text".utf8).write(to: file)
+    #expect(UTM.qcow2Size(atPath: file.path) == nil)
+}

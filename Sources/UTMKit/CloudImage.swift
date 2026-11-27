@@ -159,10 +159,11 @@ extension UTM {
            known == expected, FileManager.default.fileExists(atPath: image) {
             return (image, false)
         }
-        let partial = image + ".download"
-        try? FileManager.default.removeItem(atPath: partial)
+        // Its own temporary file, so two downloads at once can't mix.
+        let partial = image + ".\(UUID().uuidString.prefix(8)).download"
         do {
-            _ = try Self.tool("/usr/bin/curl", ["-fsSL", "--retry", "3", "-o", partial, release.folderURL.appendingPathComponent(release.imageName).absoluteString])
+            // Give up on a connection that stalls (under 10 KB/s for a minute) rather than hang.
+            _ = try Self.tool("/usr/bin/curl", ["-fsSL", "--retry", "3", "--connect-timeout", "30", "--speed-limit", "10240", "--speed-time", "60", "-o", partial, release.folderURL.appendingPathComponent(release.imageName).absoluteString])
         } catch {
             try? FileManager.default.removeItem(atPath: partial)
             throw ScriptError("Couldn't download the \(release.title) cloud image: \(error)")
@@ -172,8 +173,11 @@ extension UTM {
             try? FileManager.default.removeItem(atPath: partial)
             throw ScriptError("The downloaded \(release.title) image doesn't match Ubuntu's checksum (got \(actual.prefix(16))…, expected \(expected.prefix(16))…), so it was deleted. Try again.")
         }
-        try? FileManager.default.removeItem(atPath: image)
-        try FileManager.default.moveItem(atPath: partial, toPath: image)
+        if FileManager.default.fileExists(atPath: image) {
+            _ = try FileManager.default.replaceItemAt(URL(fileURLWithPath: image), withItemAt: URL(fileURLWithPath: partial))
+        } else {
+            try FileManager.default.moveItem(atPath: partial, toPath: image)
+        }
         try expected.write(toFile: hashFile, atomically: true, encoding: .utf8)
         return (image, true)
     }
@@ -277,13 +281,20 @@ extension UTM {
         return true
     }
 
-    /// A file the Linux guest agent creates belongs to root with mode 666. Give a new file the
-    /// owner of its folder and mode 644, as if that user had made it.
-    func fixLinuxOwnership(of path: String, in vm: VirtualMachine) {
-        let quoted = "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        _ = try? run("""
-            f=\(quoted); [ "$(stat -c %u:%a "$f" 2>/dev/null)" = "0:666" ] || exit 0
-            chown "$(stat -c %u:%g "$(dirname "$f")")" "$f" && chmod 644 "$f"
-            """, shell: .sh, timeout: 30, in: vm)
+    /// The Linux guest agent creates files as root with mode 666, readable and writable by every
+    /// user. So a new file is made first, empty, with mode 600, and returned true; then written;
+    /// then `finishLinuxFile` hands it to its folder's owner (mode 644) unless it's private.
+    func prepareLinuxFile(_ path: String, in vm: VirtualMachine) throws -> Bool {
+        let result = try run("f=\(Self.shQuote(path)); if [ -e \"$f\" ]; then echo old; else umask 077 && : > \"$f\" && echo new; fi",
+                             shell: .sh, timeout: 30, in: vm)
+        return result.stdout.contains("new")
     }
+
+    func finishLinuxFile(_ path: String, isNew: Bool, in vm: VirtualMachine) {
+        guard isNew else { return }
+        _ = try? run("f=\(Self.shQuote(path)); chown \"$(stat -c %u:%g \"$(dirname \"$f\")\")\" \"$f\" && chmod 644 \"$f\"",
+                     shell: .sh, timeout: 30, in: vm)
+    }
+
+    static func shQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 }

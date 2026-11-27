@@ -216,7 +216,30 @@ extension UTM {
     }
 
     /// Grows the VM's main disk (its first non-removable drive). Disks can't shrink.
+    /// The size the guest sees of a qcow2 disk image, from its header (bytes 24-31), or nil.
+    static func qcow2Size(atPath path: String) -> Int64? {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 32), header.count == 32,
+              header.prefix(4) == Data([0x51, 0x46, 0x49, 0xFB]) else { return nil }
+        return header[24..<32].reduce(Int64(0)) { $0 << 8 | Int64($1) }
+    }
+
+    /// The first fixed disk's size in bytes, read from its image file.
+    func diskSize(of vm: VirtualMachine) -> Int64? {
+        guard let bundle = try? bundlePath(of: vm),
+              let data = try? Data(contentsOf: URL(fileURLWithPath: bundle).appendingPathComponent("config.plist")),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let drives = plist["Drive"] as? [[String: Any]],
+              let disk = drives.first(where: { ($0["ImageType"] as? String) == "Disk" && ($0["ImageName"] as? String) != nil }),
+              let name = disk["ImageName"] as? String else { return nil }
+        return Self.qcow2Size(atPath: URL(fileURLWithPath: bundle).appendingPathComponent("Data").appendingPathComponent(name).path)
+    }
+
     public func growDisk(_ vm: VirtualMachine, toGiB size: Int) throws {
+        if let current = diskSize(of: vm), Int64(size) * 1_073_741_824 <= current {
+            throw ScriptError("\(vm.name)'s disk is already \(current / 1_073_741_824) GiB, and disks can only grow. Give a disk_gb larger than that.")
+        }
         let output = try runner.run(tell(vm, """
             set c to configuration of vm
                 set newDrives to {}
@@ -236,6 +259,7 @@ extension UTM {
                 return "ok"
             """))
         if output == "no disk" { throw ScriptError("\(vm.name) has no fixed disk to grow.") }
+
     }
 
     /// Copies a VM with a new name (new UUID and MAC address). With a folder, the copy is made there

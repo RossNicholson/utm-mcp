@@ -59,12 +59,34 @@ extension UTM {
         let puts = files.map { "Put '\($0.0)' '\(b64($0.1))'" }.joined(separator: "\n")
         return """
             $ErrorActionPreference = 'Stop'
+            # Deletes only the files utm-mcp put in a run folder, then the folder if it's empty. The
+            # folder belongs to the user, so this (running as SYSTEM) never follows anything else
+            # they might have put there, such as a link to a system folder.
+            function Tidy($folder) {
+                foreach ($name in 'run.ps1', 'command.ps1', 'in', 'out', 'err', 'code', 'code.tmp') {
+                    $f = Join-Path $folder $name
+                    if ([IO.File]::Exists($f)) { try { [IO.File]::Delete($f) } catch { } }
+                }
+                try { [IO.Directory]::Delete($folder, $false) } catch { }
+            }
             $user = (Get-CimInstance Win32_ComputerSystem).UserName
             if (-not $user) { [Console]::Error.WriteLine('Nobody is signed in to the desktop, so there is no user to run it as. Sign in first (wait_for_vm until signed_in), or leave as_user out to run it as SYSTEM.'); exit 2 }
             $sid = (New-Object Security.Principal.NTAccount($user)).Translate([Security.Principal.SecurityIdentifier]).Value
             $home_ = (Get-CimInstance Win32_UserProfile | Where-Object SID -eq $sid).LocalPath
             # The user's own Temp: what's made here inherits their permissions.
             $dir = Join-Path $home_ 'AppData\\Local\\Temp\\utm-mcp-\(id)'
+            # Tidy up after earlier runs that were still going when their call returned: their task
+            # once the command has finished (its code file is there), and finished folders after a day.
+            $temp = Split-Path $dir
+            foreach ($old in @(Get-ScheduledTask -TaskName 'utm-mcp-*' -ErrorAction SilentlyContinue)) {
+                $oldDir = Join-Path $temp $old.TaskName
+                if ((Test-Path -LiteralPath (Join-Path $oldDir 'code')) -or -not (Test-Path -LiteralPath $oldDir)) {
+                    Unregister-ScheduledTask -TaskName $old.TaskName -Confirm:$false -ErrorAction SilentlyContinue
+                }
+            }
+            foreach ($oldDir in @(Get-ChildItem -LiteralPath $temp -Directory -Filter 'utm-mcp-*' -ErrorAction SilentlyContinue)) {
+                if ((Test-Path -LiteralPath (Join-Path $oldDir.FullName 'code')) -and $oldDir.LastWriteTime -lt (Get-Date).AddDays(-1)) { Tidy $oldDir.FullName }
+            }
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
             function Put($name, $data) { [IO.File]::WriteAllBytes((Join-Path $dir $name), [Convert]::FromBase64String($data)) }
             \(puts)
@@ -94,7 +116,7 @@ extension UTM {
                 Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
                 $why = switch ($info.LastTaskResult) { 2147942402 { ': file not found' } 2147942405 { ': access denied' } default { '' } }
                 [Console]::Error.WriteLine(("It didn't run as ${user}: task result 0x{0:X}" -f $info.LastTaskResult) + $why + '.')
-                Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+                Tidy $dir
                 exit 1
             }
             Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
@@ -106,7 +128,7 @@ extension UTM {
                 }
             }
             $exit = [int](Get-Content -LiteralPath $code -Raw)
-            Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+            Tidy $dir
             exit $exit
             """
     }

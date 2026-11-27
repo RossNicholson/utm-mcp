@@ -143,7 +143,7 @@ The hands-off Windows install uses an `Autounattend.xml` answer file, the standa
 
 utm-mcp makes no network requests, except to cloud-images.ubuntu.com when you ask for an Ubuntu VM (for the image and its checksums). It has no analytics or account. (UTM downloads its own guest tools the first time a Windows VM needs them.) Screenshots are written to a temporary file, read and deleted straight away, and text on screen is read on your Mac, not by an online service. Files only move between your Mac and a VM when you ask for it.
 
-`share_folder` uses Windows' own file sharing: a hidden local account in the VM with a new random password each time, a firewall rule that only lets in your Mac's side of the VM network, and macOS's own network-drive mounting, so the password is never on a command line or stored. `unshare_folder` removes all of it again.
+`share_folder` uses Windows' own file sharing: a hidden local account in the VM with a new random password each time and access to that folder only (whole drives, system folders and user profiles are refused), a firewall rule that only lets in your Mac's side of the VM network, and macOS's own network-drive mounting, so the password is never on a command line or stored. `unshare_folder` removes all of it again.
 
 If you give a hands-off Windows install a password, it's stored in plain text in the answer file on the setup ISO in the VM's folder, which is how Windows Setup needs it. The same goes for an Ubuntu VM's password on its cloud-init setup disk, which is removed after first boot. The default is no password.
 

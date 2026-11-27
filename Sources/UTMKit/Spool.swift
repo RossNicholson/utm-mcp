@@ -47,30 +47,48 @@ final class SpoolRegistry: @unchecked Sendable {
 
     init(file: URL) { self.file = file }
 
-    private func load() -> [String: GuestSpool] {
+    struct Entry: Codable { let spool: GuestSpool; let created: Date }
+
+    private func load() -> [String: Entry] {
         guard let data = try? Data(contentsOf: file) else { return [:] }
-        return (try? JSONDecoder().decode([String: GuestSpool].self, from: data)) ?? [:]
+        if let entries = try? JSONDecoder().decode([String: Entry].self, from: data) { return entries }
+        // Before 0.16: spools without a date.
+        let old = (try? JSONDecoder().decode([String: GuestSpool].self, from: data)) ?? [:]
+        return old.mapValues { Entry(spool: $0, created: Date()) }
     }
 
-    private func save(_ spools: [String: GuestSpool]) {
+    private func save(_ entries: [String: Entry]) {
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(spools).write(to: file, options: .atomic)
+        try? JSONEncoder().encode(entries).write(to: file, options: .atomic)
     }
 
-    func set(_ spool: GuestSpool, vm: VirtualMachine, pid: Int) {
+    /// Commands nobody checked on are forgotten after a week.
+    static let keepFor: TimeInterval = 7 * 86_400
+
+    func set(_ spool: GuestSpool, vm: VirtualMachine, pid: Int, now: Date = Date()) {
         lock.withLock {
-            var spools = load()
-            spools["\(vm.id)#\(pid)"] = spool
-            save(spools)
+            var entries = load().filter { now.timeIntervalSince($0.value.created) < Self.keepFor }
+            entries["\(vm.id)#\(pid)"] = Entry(spool: spool, created: now)
+            save(entries)
         }
     }
 
     func take(vm: VirtualMachine, pid: Int) -> GuestSpool? {
         lock.withLock {
-            var spools = load()
-            let spool = spools.removeValue(forKey: "\(vm.id)#\(pid)")
-            if spool != nil { save(spools) }
-            return spool
+            var entries = load()
+            let entry = entries.removeValue(forKey: "\(vm.id)#\(pid)")
+            if entry != nil { save(entries) }
+            return entry?.spool
+        }
+    }
+
+    /// Forgets a VM's commands when it starts: they ended with it, and its pids start again.
+    func forget(vm: VirtualMachine) {
+        lock.withLock {
+            var entries = load()
+            let before = entries.count
+            entries = entries.filter { !$0.key.hasPrefix(vm.id + "#") }
+            if entries.count != before { save(entries) }
         }
     }
 }
@@ -126,7 +144,8 @@ extension UTM {
     static func spooledInvocation(_ command: String, shell: GuestShell, arguments: [String], spool: GuestSpool) -> (path: String, arguments: [String]) {
         func sh(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         guard spool.windows else {
-            let redirect = "exec >\(sh(spool.stdout)) 2>\(sh(spool.stderr))" + (spool.stdin.map { " <\(sh($0))" } ?? "")
+            // umask 077: the output files are readable only by root, like the input.
+            let redirect = "umask 077; exec >\(sh(spool.stdout)) 2>\(sh(spool.stderr))" + (spool.stdin.map { " <\(sh($0))" } ?? "")
             if shell == .none {
                 return ("/bin/sh", ["-c", redirect + "; exec \"$0\" \"$@\"", command] + arguments)
             }
@@ -190,7 +209,7 @@ extension UTM {
             if data.count > Self.outputLimit {
                 keep = true
                 notes.append("\(name) is longer than \(Self.outputLimit / 1000) KB: the start is shown. All of it is in \(path) in the guest (copy_from_guest it to read the rest).")
-                return Self.decodeGuestData(data.prefix(Self.outputLimit))
+                return Self.plainCLIXML(Self.decodeText(data.prefix(Self.outputLimit), cut: true)).replacingOccurrences(of: "\r\n", with: "\n")
             }
             return Self.decodeGuestData(data)
         }

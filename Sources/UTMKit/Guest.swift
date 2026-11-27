@@ -49,7 +49,7 @@ extension UTM {
         let long = shell == .powershell && command.utf8.count > Self.longScriptLimit
         let spool = GuestSpool(windows: try guestIsWindows(shell: shell, command: command, in: vm), hasInput: input != nil, hasScript: long)
         if let input, let path = spool.stdin {
-            try writeGuestFile(path, data: Data(input.utf8), append: false, in: vm)
+            try writeGuestFile(path, data: Data(input.utf8), append: false, private: true, in: vm)
         }
         var (command, shell, arguments) = (command, shell, arguments)
         if let script = spool.script {
@@ -136,8 +136,35 @@ extension UTM {
     /// Guest output bytes as text, the same way as `decodeGuestText`.
     static func decodeGuestData(_ data: Data) -> String {
         guard !data.isEmpty else { return "" }
-        let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252) ?? String(decoding: data, as: UTF8.self)
-        return plainCLIXML(text).replacingOccurrences(of: "\r\n", with: "\n")
+        return plainCLIXML(decodeText(data)).replacingOccurrences(of: "\r\n", with: "\n")
+    }
+
+    /// Text from a guest file or output that may have been cut at any byte: UTF-16 (with a byte
+    /// order mark), UTF-8, or else Windows-1252. A character split by the cut is dropped, not
+    /// allowed to turn the whole text into mojibake or nothing.
+    public static func decodeText(_ data: Data, cut: Bool = false) -> String {
+        var bytes = data
+        func utf16(_ body: Data, little: Bool) -> String {
+            var body = body
+            if body.count % 2 == 1 { body = body.dropLast() }
+            if body.count >= 2 {
+                // A cut between the two halves of a surrogate pair leaves a lone high surrogate.
+                let last = little ? UInt16(body[body.endIndex - 1]) << 8 | UInt16(body[body.endIndex - 2])
+                                  : UInt16(body[body.endIndex - 2]) << 8 | UInt16(body[body.endIndex - 1])
+                if (0xD800...0xDBFF).contains(last) { body = body.dropLast(2) }
+            }
+            return String(data: body, encoding: little ? .utf16LittleEndian : .utf16BigEndian)
+                ?? String(decoding: body, as: UTF8.self)
+        }
+        if bytes.starts(with: [0xFF, 0xFE]) { return utf16(bytes.dropFirst(2), little: true) }
+        if bytes.starts(with: [0xFE, 0xFF]) { return utf16(bytes.dropFirst(2), little: false) }
+        if bytes.starts(with: [0xEF, 0xBB, 0xBF]) { bytes = bytes.dropFirst(3) }
+        if let text = String(data: bytes, encoding: .utf8) { return text }
+        // Cut in the middle of a character: drop up to three trailing bytes.
+        for trim in 1...3 where cut && bytes.count > trim {
+            if let text = String(data: bytes.dropLast(trim), encoding: .utf8) { return text }
+        }
+        return String(data: bytes, encoding: .windowsCP1252) ?? String(decoding: bytes, as: UTF8.self)
     }
 
     /// PowerShell without a console writes errors as CLIXML ("#< CLIXML" then <Objs>…). Returns the plain text.
@@ -211,6 +238,13 @@ extension UTM {
     }
 
     public func writeGuestFile(_ path: String, data: Data, append: Bool, in vm: VirtualMachine) throws {
+        try writeGuestFile(path, data: data, append: append, private: false, in: vm)
+    }
+
+    /// `private`: a new Linux file stays readable only by root (command input).
+    func writeGuestFile(_ path: String, data: Data, append: Bool, private isPrivate: Bool, in vm: VirtualMachine) throws {
+        let linux = path.hasPrefix("/")
+        let isNew = linux && !append ? try prepareLinuxFile(path, in: vm) : false
         var pieces: [String] = []
         var index = 0
         repeat {
@@ -230,7 +264,7 @@ extension UTM {
                     end try
                     close f
             """)
-        if path.hasPrefix("/") && !append { fixLinuxOwnership(of: path, in: vm) }
+        if !isPrivate { finishLinuxFile(path, isNew: isNew, in: vm) }
     }
 
     /// Copies a file from the Mac into the guest.
@@ -238,11 +272,12 @@ extension UTM {
         guard FileManager.default.fileExists(atPath: hostPath) else {
             throw ScriptError("No file at \(hostPath) on the Mac.")
         }
+        let isNew = guestPath.hasPrefix("/") ? try prepareLinuxFile(guestPath, in: vm) : false
         _ = try guestScript(vm, timeout: 3600, """
             set f to open file vm at \(appleScriptLiteral(guestPath)) for writing
                     push f from POSIX file \(appleScriptLiteral(hostPath))
             """)
-        if guestPath.hasPrefix("/") { fixLinuxOwnership(of: guestPath, in: vm) }
+        finishLinuxFile(guestPath, isNew: isNew, in: vm)
     }
 
     /// Copies a file from the guest to the Mac and returns where it went: `hostPath`, or a file in

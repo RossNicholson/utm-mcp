@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.15.0"
+let version = "0.16.0"
 let utm = UTM()
 
 if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {
@@ -841,7 +841,8 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         guard let layout = KeyboardLayout(rawValue: raw.lowercased()) else {
             throw ScriptError("Unknown layout \"\(raw)\". Use us or gb.")
         }
-        let typed = try requireString(params.arguments, "text")
+        // Whitespace alone (a space, a new line) is fine to type.
+        guard let typed = params.arguments?["text"]?.stringValue, !typed.isEmpty else { throw ScriptError("Missing the text argument.") }
         try utm.type(typed, layout: layout, into: vm)
         return text("Typed \(typed.count) characters into \(vm.name) (\(layout.rawValue) layout).")
 
@@ -933,14 +934,8 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         if body.prefix(8192).contains(0) && !(body.starts(with: [0xFF, 0xFE]) || body.starts(with: [0xFE, 0xFF])) {
             return text("\(path) looks like a binary file (\(cut ? "at least " : "")\(data.count) bytes). Use copy_from_guest to copy it to the Mac.", isError: true)
         }
-        var content: String
-        if body.starts(with: [0xFF, 0xFE]) {
-            content = String(data: body.dropFirst(2), encoding: .utf16LittleEndian) ?? ""
-        } else {
-            content = String(data: body, encoding: .utf8) ?? String(data: body, encoding: .windowsCP1252) ?? String(decoding: body, as: UTF8.self)
-        }
-        if content.hasPrefix("\u{FEFF}") { content.removeFirst() }
-        if content.isEmpty { return text("(\(path) is empty.)") }
+        let content = UTM.decodeText(body, cut: cut)
+        if data.isEmpty { return text("(\(path) is empty.)") }
         return text(content + (cut ? "\n\n[Stopped after \(limit) bytes; raise max_bytes or use copy_from_guest for the rest.]" : ""))
 
     case "write_guest_file":

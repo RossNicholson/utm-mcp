@@ -52,3 +52,20 @@ import Testing
     #expect(Volumes.gigabytes(38_400_000_000) == "38 GB")
     #expect(Volumes.gigabytes(1_150_000_000) == "1.1 GB")
 }
+
+@Test func riskyFoldersAreNotShared() {
+    for folder in ["C:\\", "c:", "D:\\", "C:\\Windows", "C:\\Windows\\System32", "C:\\Program Files\\App", "C:\\Users", "C:\\Users\\dev", "c:/users/dev/", "\\\\server\\share"] {
+        #expect(UTM.refusedShareReason(folder) != nil, "\(folder)")
+    }
+    for folder in ["C:\\Shared", "C:\\Users\\dev\\Desktop\\Builds", "D:\\Data"] {
+        #expect(UTM.refusedShareReason(folder) == nil, "\(folder)")
+    }
+}
+
+@Test func shareGrantsOnlyItsAccountAndUnshareTakesItBack() {
+    let share = UTM.shareScript(folder: "C:\\Shared", share: "VM", password: "p")
+    #expect(!share.contains("'Users'"))
+    #expect(share.contains("-FullAccess $user |"))
+    let unshare = UTM.unshareScript(share: "VM")
+    #expect(unshare.contains("RemoveAccessRuleSpecific"))
+}

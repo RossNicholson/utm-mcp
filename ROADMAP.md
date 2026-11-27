@@ -36,7 +36,7 @@ A. ✅ 0.15.0 **Safety** — copy_from_guest never truncates or deletes Mac file
    protect entries checked and pinned to UUIDs); read-only drops copy_from_guest; Mac folder
    limits (--host-dir, sensitive folders always refused); number ranges checked; PowerShell
    quoting covers curly quotes; protected VMs get no wake key or media tidy-up.
-B. 🟡 **Guest robustness** — cut-off text decodes cleanly; share_folder refuses roots/system
+B. ✅ 0.16.0 **Guest robustness** — cut-off text decodes cleanly; share_folder refuses roots/system
    folders, grants only its account and unshare undoes it; downloads time out on stalls and
    don't share temp files; Linux input files private; no disk shrinking; sandbox restarts the VM
    if its snapshot fails; as_user tidies stale tasks and deletes only its own files; type_text

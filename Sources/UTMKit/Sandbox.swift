@@ -92,7 +92,14 @@ extension UTM {
                 throw ScriptError("\(vm.name) uses GPU acceleration, so it has to be stopped for the sandbox snapshot, but it didn't shut down within 120s (it's \(down.status)). Stop it with stop_vm, then start_sandbox again.")
             }
             try? ejectFinishedSetup(vm)
-            let snapshot = try createSnapshot(of: vm, named: name)
+            let snapshot: Snapshot
+            do {
+                snapshot = try createSnapshot(of: vm, named: name)
+            } catch {
+                // Don't leave it stopped: it was running when this began.
+                try? start(vm)
+                throw ScriptError("\(vm.name) was shut down for the sandbox snapshot, but UTM couldn't take it, so it was started again and no sandbox began. UTM said: \((error as? ScriptError)?.message ?? "\(error)")")
+            }
             try start(vm)
             var notes = ["UTM can't snapshot \(vm.name) while it runs (\(error.message.contains("NVMe") ? "it has an NVMe disk" : "it uses GPU acceleration")), so it was shut down, snapshotted (disks only) and started again."]
             let ready = try waitFor(vm, until: .agent, timeout: agentTimeout)

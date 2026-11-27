@@ -179,9 +179,9 @@ private func runnerScript(_ invocation: (path: String, arguments: [String])) -> 
     let spool = GuestSpool(windows: false, hasInput: false, id: "q")
     let sh = UTM.spooledInvocation("ls -la", shell: .sh, arguments: [], spool: spool)
     #expect(sh.path == "/bin/sh")
-    #expect(sh.arguments == ["-c", "exec >'/tmp/utm-mcp-q.out' 2>'/tmp/utm-mcp-q.err'\nls -la"])
+    #expect(sh.arguments == ["-c", "umask 077; exec >'/tmp/utm-mcp-q.out' 2>'/tmp/utm-mcp-q.err'\nls -la"])
     let none = UTM.spooledInvocation("/usr/bin/env", shell: .none, arguments: ["x y"], spool: spool)
-    #expect(none.arguments == ["-c", "exec >'/tmp/utm-mcp-q.out' 2>'/tmp/utm-mcp-q.err'; exec \"$0\" \"$@\"", "/usr/bin/env", "x y"])
+    #expect(none.arguments == ["-c", "umask 077; exec >'/tmp/utm-mcp-q.out' 2>'/tmp/utm-mcp-q.err'; exec \"$0\" \"$@\"", "/usr/bin/env", "x y"])
 }
 
 /// Answers each script by what it does, so the order of guest calls doesn't matter.
@@ -247,4 +247,40 @@ final class GuestFilesRunner: ScriptRunner, @unchecked Sendable {
 @Test func explorerExitCodeOneCountsAsOpened() {
     #expect(UTM.launchScript(program: "C:\\Windows\\explorer.exe", arguments: "ms-settings:", workingDirectory: nil, elevated: false).contains("elseif ($true -and $result -eq 1)"))
     #expect(UTM.launchScript(program: "notepad.exe", arguments: nil, workingDirectory: nil, elevated: false).contains("elseif ($false -and $result -eq 1)"))
+}
+
+@Test func cutTextDecodesCleanly() {
+    let text = "héllo wörld ✓ 😀"
+    let utf8 = Data(text.utf8)
+    for cut in 1..<utf8.count {
+        let decoded = UTM.decodeText(utf8.prefix(cut), cut: true)
+        #expect(text.hasPrefix(decoded), "cut at \(cut): \(decoded)")
+    }
+    var utf16 = Data([0xFF, 0xFE]); utf16.append(text.data(using: .utf16LittleEndian)!)
+    for cut in 2..<utf16.count {
+        let decoded = UTM.decodeText(utf16.prefix(cut), cut: true)
+        #expect(text.hasPrefix(decoded), "utf16 cut at \(cut): \(decoded)")
+    }
+    #expect(UTM.decodeText(Data([0xEF, 0xBB, 0xBF]) + Data("bom".utf8)) == "bom")
+    #expect(UTM.decodeText(Data([0x63, 0x61, 0x66, 0xE9])) == "café")  // Windows-1252
+}
+
+@Test func linuxOutputIsPrivate() {
+    let spool = GuestSpool(windows: false, hasInput: true, id: "x")
+    let (_, args) = UTM.spooledInvocation("echo hi", shell: .sh, arguments: [], spool: spool)
+    #expect(args[1].hasPrefix("umask 077; exec >"))
+}
+
+@Test func spoolRegistryForgetsOldAndRestartedCommands() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("spools-\(UUID()).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let registry = SpoolRegistry(file: file)
+    let vm = VirtualMachine(id: "A", name: "A", status: "started", backend: "qemu")
+    let spool = GuestSpool(windows: true, hasInput: false, id: "1")
+    registry.set(spool, vm: vm, pid: 1, now: Date().addingTimeInterval(-8 * 86_400))
+    registry.set(spool, vm: vm, pid: 2)
+    #expect(registry.take(vm: vm, pid: 1) == nil)  // pruned: over a week old
+    registry.set(spool, vm: vm, pid: 3)
+    registry.forget(vm: vm)
+    #expect(registry.take(vm: vm, pid: 2) == nil && registry.take(vm: vm, pid: 3) == nil)
 }

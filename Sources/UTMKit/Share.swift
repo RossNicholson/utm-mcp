@@ -51,14 +51,13 @@ extension UTM {
             $hide = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\SpecialAccounts\\UserList'
             New-Item -Force -Path $hide | Out-Null
             New-ItemProperty -Force -Path $hide -Name $user -Value 0 -PropertyType DWord | Out-Null
+            # Only the share account is added; the guest's own users keep what they had.
             $acl = Get-Acl -LiteralPath $folder
-            foreach ($who in $user, 'Users') {
-                $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-            }
+            $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($user, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
             Set-Acl -LiteralPath $folder -AclObject $acl
             $existing = Get-SmbShare -Name $share -ErrorAction SilentlyContinue
             if ($existing -and $existing.Path -ne $folder) { Remove-SmbShare -Name $share -Force; $existing = $null }
-            if (-not $existing) { New-SmbShare -Name $share -Path $folder -FullAccess $user, 'Users' | Out-Null }
+            if (-not $existing) { New-SmbShare -Name $share -Path $folder -FullAccess $user | Out-Null }
             if (-not (Get-NetFirewallRule -Name \(ps(shareFirewallRule)) -ErrorAction SilentlyContinue)) {
                 New-NetFirewallRule -Name \(ps(shareFirewallRule)) -DisplayName 'utm-mcp shared folder (SMB from the Mac)' -Direction Inbound -Protocol TCP -LocalPort 445 -RemoteAddress LocalSubnet -Action Allow -Profile Any | Out-Null
             }
@@ -73,6 +72,13 @@ extension UTM {
             $share = \(ps(share)); $user = \(ps(shareAccount))
             $path = (Get-SmbShare -Name $share -ErrorAction SilentlyContinue).Path
             Remove-SmbShare -Name $share -Force -ErrorAction SilentlyContinue
+            # Take back the folder permission share_folder added (and any 'Users' one an older version did).
+            if ($path -and (Test-Path -LiteralPath $path)) {
+                $acl = Get-Acl -LiteralPath $path
+                $added = $acl.Access | Where-Object { -not $_.IsInherited -and ($_.IdentityReference -like "*\\$user" -or ($_.IdentityReference -eq 'BUILTIN\\Users' -and $_.FileSystemRights -match 'Modify')) }
+                foreach ($rule in $added) { [void]$acl.RemoveAccessRuleSpecific($rule) }
+                if ($added) { Set-Acl -LiteralPath $path -AclObject $acl }
+            }
             # The account and firewall rule go once no utm-mcp share is left.
             $others = @(Get-SmbShare -ErrorAction SilentlyContinue | Where-Object { (Get-SmbShareAccess -Name $_.Name -ErrorAction SilentlyContinue).AccountName -match [regex]::Escape($user) })
             if ($others.Count -eq 0) {
@@ -96,20 +102,28 @@ extension UTM {
     /// Where a share with this name is mounted on the Mac, if it is: from `address`, or from any
     /// address when it's nil (the VM's IP may have changed since).
     static func mountPoint(of share: String, at address: String? = nil) -> String? {
+        let all = mountPoints(of: share, at: address)
+        // From any address only when it's unambiguous: another VM may have the same share name.
+        return address == nil && all.count > 1 ? nil : all.first
+    }
+
+    /// Every Mac mount of a share with this name (from `address`, or any address).
+    static func mountPoints(of share: String, at address: String? = nil) -> [String] {
         // statfs's "mounted from" is like //utm-mcp-share@192.168.64.2/Windows%2011%20Dev
         // (volumeURLForRemounting is nil for these mounts, seen live).
         var mounts: UnsafeMutablePointer<statfs>?
         let count = getmntinfo(&mounts, MNT_NOWAIT)
-        guard count > 0, let mounts else { return nil }
+        guard count > 0, let mounts else { return [] }
+        var found: [String] = []
         for i in 0..<Int(count) {
             var entry = mounts[i]
             let type = withUnsafeBytes(of: &entry.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
             guard type == "smbfs" else { continue }
             let from = withUnsafeBytes(of: &entry.f_mntfromname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
             let on = withUnsafeBytes(of: &entry.f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-            if Self.mountedFrom(from, matches: share, at: address) { return on }
+            if Self.mountedFrom(from, matches: share, at: address) { found.append(on) }
         }
-        return nil
+        return found
     }
 
     /// Whether statfs's "mounted from" (//user@host/share, percent-encoded) is this share.
@@ -129,7 +143,27 @@ extension UTM {
 
     /// Shares `guestFolder` in a Windows guest and mounts it on the Mac: at `mountPoint` (an empty
     /// or new folder) or, by default, in /Volumes under the VM's name, like any network drive.
+    /// Folders that mustn't be shared whole: drive roots, Windows, program folders, the Users
+    /// folder and anyone's profile (share a folder inside them instead).
+    static func refusedShareReason(_ folder: String) -> String? {
+        let slashed = folder.replacingOccurrences(of: "/", with: "\\").trimmingCharacters(in: .whitespaces)
+        if slashed.hasPrefix("\\\\") { return "it's a network path, not a folder in the VM" }
+        let f = slashed.trimmingCharacters(in: CharacterSet(charactersIn: "\\")).lowercased()
+        if f.range(of: #"^[a-z]:$"#, options: .regularExpression) != nil || f.isEmpty { return "it's a whole drive" }
+        let parts = f.split(separator: "\\").map(String.init)
+        guard parts.count >= 2 else { return nil }
+        let top = parts[1]
+        if ["windows", "program files", "program files (x86)", "programdata", "$recycle.bin", "system volume information", "recovery", "boot"].contains(top) {
+            return "it's a system folder"
+        }
+        if top == "users" && parts.count <= 3 { return parts.count == 2 ? "it holds every user's profile" : "it's a whole user profile" }
+        return nil
+    }
+
     public func shareFolder(_ vm: VirtualMachine, guestFolder: String, mountPoint: String?) throws -> SharedFolder {
+        if let reason = Self.refusedShareReason(guestFolder) {
+            throw ScriptError("\(guestFolder) can't be shared: \(reason), and sharing it would open all of it to the Mac. Share a folder of its own, like C:\\Shared or C:\\Users\\dev\\Desktop\\Builds.")
+        }
         guard try guestIsWindows(shell: .none, command: "cmd.exe", in: vm) else {
             throw ScriptError("share_folder works with Windows guests for now (it uses Windows' own file sharing). In Linux, copy_to_guest/copy_from_guest move files.")
         }

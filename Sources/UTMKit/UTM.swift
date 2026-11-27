@@ -72,6 +72,7 @@ public struct UTM: Sendable {
     // MARK: Power
 
     public func start(_ vm: VirtualMachine) throws {
+        if vm.status == "stopped" { SpoolRegistry.shared.forget(vm: vm) }
         _ = try runner.run(tell(vm, "start vm"))
     }
 
