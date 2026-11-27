@@ -246,3 +246,42 @@ extension UTM {
         }
     }
 }
+
+extension UTM {
+    /// PowerShell that starts a program in the signed-in Windows user's desktop session, where it's
+    /// visible, using a one-off scheduled task (the guest agent itself runs as SYSTEM in session 0).
+    static func launchScript(program: String, arguments: String?, workingDirectory: String?, elevated: Bool) -> String {
+        func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "''") + "'" }
+        var action = "New-ScheduledTaskAction -Execute \(quoted(program))"
+        if let arguments, !arguments.isEmpty { action += " -Argument \(quoted(arguments))" }
+        if let workingDirectory, !workingDirectory.isEmpty { action += " -WorkingDirectory \(quoted(workingDirectory))" }
+        return """
+            $user = (Get-CimInstance Win32_ComputerSystem).UserName
+            if (-not $user) { [Console]::Error.WriteLine('Nobody is signed in to the desktop, so there is no session to open it in. Sign in first (type_text/click on the sign-in screen).'); exit 2 }
+            $name = 'utm-mcp-' + [guid]::NewGuid()
+            $action = \(action)
+            $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel \(elevated ? "Highest" : "Limited")
+            $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+            Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings | Out-Null
+            try {
+                Start-ScheduledTask -TaskName $name
+                $deadline = (Get-Date).AddSeconds(10)
+                do { Start-Sleep -Milliseconds 300; $info = Get-ScheduledTaskInfo -TaskName $name } while ($info.LastTaskResult -eq 267011 -and (Get-Date) -lt $deadline)
+                $state = (Get-ScheduledTask -TaskName $name).State
+                $result = $info.LastTaskResult
+            } finally {
+                Unregister-ScheduledTask -TaskName $name -Confirm:$false
+            }
+            if ($state -eq 'Running' -or $result -eq 267009) { "Started in $user's session." }
+            elseif ($result -eq 0) { "Ran in $user's session and has already finished (exit code 0)." }
+            else { [Console]::Error.WriteLine("It didn't start in $user's session: task result 0x{0:X}." -f $result); exit 1 }
+            """
+    }
+
+    /// Starts a program on the signed-in user's desktop (Windows guests).
+    public func launch(_ program: String, arguments: String?, workingDirectory: String?, elevated: Bool,
+                       in vm: VirtualMachine) throws -> GuestCommandResult {
+        try run(Self.launchScript(program: program, arguments: arguments, workingDirectory: workingDirectory, elevated: elevated),
+                shell: .powershell, timeout: 60, in: vm)
+    }
+}

@@ -97,3 +97,26 @@ struct AgentDownRunner: ScriptRunner {
     let raw = #"#< CLIXML"# + "\r\n" + #"<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T></TN></Obj><S S="Error">Write-Error "boom" : _x000D__x000A_</S><S S="Error">boom &amp; &lt;more&gt;_x000D__x000A_</S></Objs>"#
     #expect(UTM.plainCLIXML(raw) == "Write-Error \"boom\" : \r\nboom & <more>\r\n")
 }
+
+@Test func launchScriptQuotesForPowerShell() {
+    let script = UTM.launchScript(program: #"C:\Program Files\It's\app.exe"#, arguments: #"--name "x" 'y'"#, workingDirectory: nil, elevated: false)
+    #expect(script.contains(#"-Execute 'C:\Program Files\It''s\app.exe'"#))
+    #expect(script.contains(#"-Argument '--name "x" ''y'''"#))
+    #expect(script.contains("-LogonType Interactive -RunLevel Limited"))
+    #expect(!script.contains("-WorkingDirectory"))
+    #expect(script.contains("Unregister-ScheduledTask"))
+}
+
+@Test func launchScriptCanElevate() {
+    #expect(UTM.launchScript(program: "a.exe", arguments: nil, workingDirectory: #"C:\w"#, elevated: true).contains("-RunLevel Highest"))
+}
+
+@Test func screenshotWakesTheDisplayFirst() {
+    let runner = FakeRunner()
+    let running = VirtualMachine(id: "A", name: "x", status: "started", backend: "qemu")
+    _ = try? UTM(runner: runner).screenshot(running)
+    #expect(runner.scripts.first?.contains("input scan code vm codes {29, 157}") == true)
+    let quiet = FakeRunner()
+    _ = try? UTM(runner: quiet).screenshot(running, wake: false)
+    #expect(quiet.scripts.first?.contains("capture screen") == true)
+}

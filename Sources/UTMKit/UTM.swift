@@ -97,7 +97,14 @@ public struct UTM: Sendable {
     // MARK: Screen
 
     /// Captures the VM's main display as PNG data. On QEMU VMs the window doesn't need to be visible.
-    public func screenshot(_ vm: VirtualMachine) throws -> Data {
+    ///
+    /// With `wake`, it first taps Ctrl, which wakes a display the guest has turned off for being idle
+    /// (otherwise UTM keeps returning the last frame from before it went dark) without typing anything.
+    public func screenshot(_ vm: VirtualMachine, wake: Bool = true) throws -> Data {
+        if wake && vm.status == "started" {
+            _ = try? runner.run(tell(vm, "input scan code vm codes {29, 157}"))
+            Thread.sleep(forTimeInterval: 1.5)
+        }
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("utm-mcp-\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: file) }

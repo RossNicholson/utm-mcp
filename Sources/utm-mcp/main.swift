@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.5.0"
+let version = "0.6.0"
 let utm = UTM()
 
 // MARK: Tool definitions
@@ -68,8 +68,11 @@ let tools: [Tool] = [
     Tool(
         name: "screenshot_vm",
         title: "Screenshot VM",
-        description: "Return a PNG of a running VM's main display, so you can see what is on its screen. QEMU VMs don't need their window open; Apple-backend VMs do.",
-        inputSchema: schema(["vm": vmArgument()], required: ["vm"]),
+        description: "Return a PNG of a running VM's main display, so you can see what is on its screen. It taps Ctrl first so a display the guest turned off for being idle wakes up (set wake false to skip that). QEMU VMs don't need their window open; Apple-backend VMs do.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "wake": .object(["type": "boolean", "description": "Tap Ctrl first to wake an idle display. Defaults to true."]),
+        ], required: ["vm"]),
         annotations: .init(readOnlyHint: true, openWorldHint: false)
     ),
     Tool(
@@ -318,6 +321,19 @@ let tools: [Tool] = [
         inputSchema: schema(["vm": vmArgument()], required: ["vm"]),
         annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true)
     ),
+    Tool(
+        name: "launch_app",
+        title: "Launch app on desktop",
+        description: "Windows guests: start a program on the signed-in user's desktop, where it's visible and can be driven with screenshot_vm, click and type_text (run_command can't do this; it runs as SYSTEM in the background). Returns once it has started; take a screenshot to see it. Needs someone signed in and the guest agent.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "program": .object(["type": "string", "description": "Full path of the .exe, or a name on the PATH like notepad.exe. Documents and URLs open with explorer.exe and the path as arguments."]),
+            "arguments": .object(["type": "string", "description": "Command-line arguments, as one string."]),
+            "working_directory": .object(["type": "string", "description": "Folder to start in."]),
+            "elevated": .object(["type": "boolean", "description": "Run as administrator (the user must be an admin). Defaults to false."]),
+        ], required: ["vm", "program"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
+    ),
 ]
 
 // MARK: Tool calls
@@ -437,7 +453,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 
     case "screenshot_vm":
         let vm = try requireVM(params.arguments)
-        let png = try utm.screenshot(vm)
+        let png = try utm.screenshot(vm, wake: params.arguments?["wake"]?.boolValue ?? true)
         let size = pngSize(png).map { "\($0.0)×\($0.1) pixels. click takes coordinates in these pixels." } ?? ""
         return .init(content: [
             .image(data: png.base64EncodedString(), mimeType: "image/png", annotations: nil, _meta: nil),
@@ -577,6 +593,14 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         let vm = try requireVM(params.arguments)
         let ips = try utm.ipAddresses(of: vm)
         return text(ips.isEmpty ? "\(vm.name) reports no IP addresses." : ips.joined(separator: "\n"))
+
+    case "launch_app":
+        let vm = try requireVM(params.arguments)
+        let args = params.arguments
+        let result = try utm.launch(try requireString(args, "program"), arguments: args?["arguments"]?.stringValue,
+                                    workingDirectory: args?["working_directory"]?.stringValue,
+                                    elevated: args?["elevated"]?.boolValue ?? false, in: vm)
+        return text(describe(result), isError: result.exitCode != 0)
 
     case "create_vm":
         let name = try requireString(params.arguments, "name")

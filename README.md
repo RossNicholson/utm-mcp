@@ -54,7 +54,7 @@ Any app that speaks MCP over stdio can use it the same way: Claude Desktop, Curs
 | `start_vm` | Starts a VM, or resumes a suspended one. |
 | `stop_vm` | Shuts a VM down and waits until it has stopped (up to 90 seconds by default). `request` (the default) asks the guest to shut down cleanly; `force` and `kill` stop it straight away and can lose unsaved work. Marked destructive, so your AI app asks you first. |
 | `suspend_vm` | Pauses a VM in memory. `start_vm` resumes it. |
-| `screenshot_vm` | Returns a PNG of the VM's screen, so Claude can see what's on it. QEMU VMs don't need their window open. |
+| `screenshot_vm` | Returns a PNG of the VM's screen, so Claude can see what's on it. QEMU VMs don't need their window open. It taps Ctrl first, because when a guest turns its display off for being idle, UTM keeps returning the last picture from before. |
 | `list_snapshots` | A VM's snapshots, oldest first, with when each was taken, its size, and whether it holds the running machine or just the disks. |
 | `create_snapshot` | Saves the VM's current state under a name, e.g. *"Before installing Visual Studio"*. |
 | `restore_snapshot` | Rolls the VM back to a snapshot. Anything since that isn't in another snapshot is lost, so it's marked destructive. |
@@ -68,6 +68,7 @@ Any app that speaks MCP over stdio can use it the same way: Claude Desktop, Curs
 | `check_command` | Gets the result of a command that was still running. |
 | `read_guest_file` / `write_guest_file` | Reads or writes a text file inside the VM (UTF-8). |
 | `copy_to_guest` / `copy_from_guest` | Copies any file between your Mac and the VM: an installer in, a log or build out. |
+| `launch_app` | Windows: opens a program on the signed-in user's desktop, where you can see it and Claude can drive it. Use it to start the app you're testing. |
 | `get_vm_ip` | The VM's IP addresses, to reach a server running inside it. |
 | `create_vm` | Makes a new VM ready to install from an ISO, in UTM's storage or a folder you choose (an external drive, say). `windows11` sets it up like UTM's own Windows wizard: TPM 2.0, UEFI, NVMe disk, 3D-capable display, and UTM's guest tools mounted. `linux` and `other` too. |
 | `clone_vm` | Copies a stopped VM, disks and snapshots included, with its own UUID and MAC address. With a folder, the copy goes straight there. |
@@ -82,7 +83,7 @@ VMs and snapshots can be named by name (any capitalisation) or UUID. If a name d
 
 **Snapshots and 3D graphics:** UTM can't snapshot a running VM that uses GPU acceleration (for example Windows with the experimental DirectX driver). Stop it first; `create_snapshot` says so if you forget. Snapshots of a stopped VM hold only its disks, so restoring one boots the VM rather than resuming it.
 
-The guest tools (`run_command` to `get_vm_ip`) need the VM running with a guest agent: UTM's guest tools on Windows, `qemu-guest-agent` on Linux. On Windows, commands run as SYSTEM in the background, so they can't open windows on your desktop or change your own user's settings; use the typing and clicking tools for those.
+The guest tools (`run_command` to `get_vm_ip`) need the VM running with a guest agent: UTM's guest tools on Windows, `qemu-guest-agent` on Linux. On Windows, commands run as SYSTEM in the background, so they can't open windows on your desktop or change your own user's settings; use `launch_app` and the typing and clicking tools for those.
 
 ## How it works
 
