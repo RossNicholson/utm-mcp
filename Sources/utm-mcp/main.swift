@@ -791,9 +791,12 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         var vm = try utm.createVM(spec)
         let path = (try? utm.bundlePath(of: vm)) ?? "UTM's storage"
         let start = a?["start"]?.boolValue ?? false
+        var bootNote = ""
         if start {
             try utm.start(vm)
-            if os == .windows11 && iso != nil { utm.pressBootKey(vm) }
+            if os == .windows11 && iso != nil && !utm.pressBootKey(vm) {
+                bootNote = " The 'Press any key to boot from CD or DVD' prompt wasn't seen, so no key was pressed: take a screenshot_vm. If it's at that prompt, press_keys enter; if it went past it to a UEFI screen, stop_vm force and start_vm, then press_keys enter as soon as the prompt shows."
+            }
             vm = try utm.find(vm.id)
         }
         var made = "Created \(vm.name) (\(vm.id)) at \(path)\(iso.map { " with \(($0 as NSString).lastPathComponent) inserted" } ?? "")"
@@ -809,7 +812,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         } else {
             next = start ? "It's started." : "Start it with start_vm."
         }
-        return text("\(made). \(next)")
+        return text("\(made). \(next)\(bootNote)")
 
     case "clone_vm":
         let vm = try requireVM(params.arguments)

@@ -350,13 +350,30 @@ extension UTM {
         return output
     }
 
-    /// Presses Enter now and then for `seconds`, to answer a Windows ISO's "Press any key to boot
-    /// from CD or DVD" right after start.
-    public func pressBootKey(_ vm: VirtualMachine, for seconds: TimeInterval = 25) {
+    /// Whether the screen shows a Windows ISO's "Press any key to boot from CD or DVD".
+    static func isBootPrompt(_ lines: [String]) -> Bool {
+        let text = ScreenReader.normalized(lines.joined(separator: " "))
+        return text.contains("press any key") && (text.contains("cd") || text.contains("dvd") || text.contains("boot"))
+    }
+
+    /// Answers a Windows ISO's "Press any key to boot from CD or DVD" right after start: watches
+    /// the screen and presses Enter only while that prompt shows, stopping once it's gone. (Pressing
+    /// blindly for a while can reach Windows Setup, where Enter presses its Cancel button: seen live.)
+    /// Returns whether the prompt was seen.
+    @discardableResult
+    public func pressBootKey(_ vm: VirtualMachine, watchFor seconds: TimeInterval = 45) -> Bool {
         let end = Date().addingTimeInterval(seconds)
+        var seen = false
         while Date() < end {
-            _ = try? runner.run(tell(vm, "input scan code vm codes {28, 156}"))
-            Thread.sleep(forTimeInterval: 0.7)
+            let lines = (try? findText(nil, on: vm, wake: false))?.map(\.text) ?? []
+            if Self.isBootPrompt(lines) {
+                _ = try? runner.run(tell(vm, "input scan code vm codes {28, 156}"))
+                seen = true
+            } else if seen {
+                return true
+            }
+            Thread.sleep(forTimeInterval: 0.4)
         }
+        return seen
     }
 }

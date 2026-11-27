@@ -86,3 +86,10 @@ let ukSetup = WindowsSetup(username: "dev", password: nil, locale: "en-GB", time
     let tools = script.range(of: "utm-guest-tools.exe\" /S")!.lowerBound
     #expect(driver < tools)
 }
+
+@Test func recognisesTheBootPrompt() {
+    #expect(UTM.isBootPrompt(["Press any key to boot from CD or DVD....."]))
+    #expect(UTM.isBootPrompt(["Press any key to boot", "from CD or DVD"]))
+    #expect(!UTM.isBootPrompt(["Installing Windows 11", "Cancel"]))
+    #expect(!UTM.isBootPrompt([]))
+}

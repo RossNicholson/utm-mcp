@@ -16,7 +16,7 @@ commit, then move on. Order agreed with Ross on 2026-11-27.
    to a guest-agent shutdown when Windows ignores the power button; start_vm says "already running".
 4. ✔︎ DONE 0.8.0 — 🟡 **Find text on screen** — find_text, wait_for_text, click with text (lists
    matches when ambiguous). Also: launch_app reports quick exits and explorer.exe correctly.
-5. IN PROGRESS 0.9.0 — ✅ **Hands-off Windows install** — create_vm builds an ISO with `hdiutil`
+5. ✅ 0.9.0 **Hands-off Windows install** — create_vm builds an ISO with `hdiutil`
    (UTM's guest tools + our Autounattend.xml + first-sign-in script), starts the VM and presses the
    boot key. Account, language/keyboard/time zone (the Mac's by default), no setup screens, guest
    tools; gpu_3d for the 3D driver.

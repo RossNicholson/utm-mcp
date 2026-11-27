@@ -67,6 +67,9 @@ accept licence terms (Windows, guest tools) without asking.
   switch for 3D (spice-nsis win-guest-tools.nsis: checkbox only), so gpu_3d adds viogpu3d with pnputil.
 - **UTM deletes files in a bundle's Data/ that no drive uses whenever it saves the settings**: the
   setup ISO lives in the bundle's top folder instead.
+- Don't press the boot key blindly for a fixed time: on a second install Setup loaded within the
+  window and Enter hit its Cancel button ("Are you sure you want to quit?", Ross saw it). pressBootKey
+  now presses only while find_text sees "Press any key to boot from CD or DVD".
 - Windows setup (OOBE) lists ignore typing; it offers a local account straight away here.
 - Windows won't let a launch_app window take focus: click it before typing.
 - Shutdown can take many minutes when Windows installs updates on the way down; never force it then.
@@ -80,11 +83,11 @@ through the MCP, commit + tag, report, then wait for "carry on with step N".
 - 0.7.1 step 2 any amount of command output (output through guest files).
 - 0.7.2 step 3 wait_for_vm (+ stop_vm guest-agent shutdown fallback, start_vm "already running").
 - 0.8.0 step 4 find_text / wait_for_text / click by text (Vision OCR); launch_app exit codes.
-- 0.9.0 step 5 hands-off Windows install (create_vm unattended + start) — IN PROGRESS 2026-11-27:
-  code + 76 unit tests done; live run on "MCP Auto Test" (T7, 6 GB, 64 GB) installing with no
-  clicks; still to check: desktop reached by itself, guest agent, account/keyboard/time zone,
-  setup log. Then a second run with gpu_3d (3D driver now goes in BEFORE the guest tools). Delete
-  the test VM after; commit + tag v0.9.0.
+- 0.9.0 step 5 hands-off Windows install (create_vm unattended + start). Live 2026-11-27 on
+  "MCP Auto Test" (T7): desktop with no clicks in ~9 min, Windows 11 Pro, user dev (admin),
+  en-GB formats + UK keyboard (00000809), GMT Standard Time, guest tools exit 0, agent up.
+  gpu_3d run: pnputil added viogpu3d, display = "Red Hat VirtIO GPU 3D controller" and it stayed
+  after the guest tools (which add viogpudo to the store only). Boot key now screen-watched.
 - Next: step 6 sandbox runs and install_app.
 
 31 tools. Ross doesn't mind what happens to any VM, and anything may be installed in them
