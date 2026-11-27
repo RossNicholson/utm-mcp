@@ -43,7 +43,9 @@ claude mcp add --scope user utm -- /path/to/utm-mcp
 
 New Claude Code sessions pick it up. Then just ask: *"start my Windows VM and show me its screen"*.
 
-**Protecting a VM.** Add `--protect "VM name"` (or its UUID, repeatable) after the binary and Claude can look at that VM — screenshots, its snapshots, reading and copying files out — and start, snapshot or clone it, but can't stop, restore, delete, reconfigure, type into or run anything in it. `--read-only` limits every VM to looking. Claude can't change these: they're set where the server is started.
+**Protecting a VM.** Add `--protect "VM name"` (or its UUID, repeatable) after the binary and Claude can look at that VM — screenshots, its snapshots, reading and copying files out — and start, snapshot or clone it, but can't stop, restore, delete, reconfigure, type into or run anything in it. `--read-only` limits every VM to looking, and copies nothing onto your Mac. A name given to `--protect` is pinned to that VM's UUID when utm-mcp first sees it, so renaming the VM in UTM doesn't drop the protection; a name that matches no VM is reported. Claude can't change these: they're set where the server is started, and a mistyped option stops the server from starting rather than running unprotected (`utm-mcp --help` lists them).
+
+**Mac files.** Tools that read or write files on your Mac never touch private places: `~/.ssh`, keychains, cloud and GitHub credentials, browser data, mail and messages, and (for writing) shell start-up files, launch agents and system folders. Text on a VM's screen or in its files could try to talk an AI into copying those. `--host-dir FOLDER` (repeatable) narrows it further: Mac paths must then be inside one of those folders.
 
 ```bash
 claude mcp add --scope user utm -- /path/to/utm-mcp --protect "Windows 11 Dev"

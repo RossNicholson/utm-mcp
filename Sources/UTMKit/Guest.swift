@@ -29,8 +29,9 @@ extension UTM {
         case .powershell:
             // UTF-8 output and no progress bars, which PowerShell otherwise writes to stderr as CLIXML.
             // The user's script runs as its own script block so error messages quote only their code.
-            let quoted = command.replacingOccurrences(of: "'", with: "''")
-            let script = "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; . ([ScriptBlock]::Create('\(quoted)'))"
+            // Passed as base64 so no character in it can end the string early.
+            let encoded = Data(command.utf8).base64EncodedString()
+            let script = "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; . ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('\(encoded)'))))"
             return ("powershell.exe", encodedPowerShell(script))
         case .cmd:
             return ("cmd.exe", ["/d", "/s", "/c", command])
@@ -244,18 +245,58 @@ extension UTM {
         if guestPath.hasPrefix("/") { fixLinuxOwnership(of: guestPath, in: vm) }
     }
 
-    /// Copies a file from the guest to the Mac.
-    public func copyFromGuest(guestPath: String, hostPath: String, in vm: VirtualMachine) throws {
-        let folder = (hostPath as NSString).deletingLastPathComponent
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        // UTM opens the destination for writing, so it has to exist; start it empty.
-        guard FileManager.default.createFile(atPath: hostPath, contents: nil) else {
-            throw ScriptError("Couldn't create \(hostPath) on the Mac.")
+    /// Copies a file from the guest to the Mac and returns where it went: `hostPath`, or a file in
+    /// it named like the guest file when it's a folder. It goes to a temporary file first and
+    /// replaces the target only once the copy has worked, so a failed copy never leaves an empty
+    /// or half-written file where a good one was.
+    @discardableResult
+    public func copyFromGuest(guestPath: String, hostPath: String, in vm: VirtualMachine) throws -> String {
+        var target = hostPath
+        var isFolder: ObjCBool = false
+        if FileManager.default.fileExists(atPath: hostPath, isDirectory: &isFolder), isFolder.boolValue {
+            target = (hostPath as NSString).appendingPathComponent(Self.guestFileName(guestPath))
         }
-        _ = try guestScript(vm, timeout: 3600, """
-            set f to open file vm at \(appleScriptLiteral(guestPath)) for reading
-                    pull f to POSIX file \(appleScriptLiteral(hostPath))
-            """)
+        let folder = (target as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let partial = (folder as NSString).appendingPathComponent(".\((target as NSString).lastPathComponent).utm-mcp-\(UUID().uuidString.prefix(8)).partial")
+        // UTM opens the destination for writing, so it has to exist.
+        guard FileManager.default.createFile(atPath: partial, contents: nil) else {
+            throw ScriptError("Couldn't create a file in \(folder) on the Mac.")
+        }
+        do {
+            _ = try guestScript(vm, timeout: 3600, """
+                set f to open file vm at \(appleScriptLiteral(guestPath)) for reading
+                        pull f to POSIX file \(appleScriptLiteral(partial))
+                """)
+            if FileManager.default.fileExists(atPath: target) {
+                _ = try FileManager.default.replaceItemAt(URL(fileURLWithPath: target), withItemAt: URL(fileURLWithPath: partial))
+            } else {
+                try FileManager.default.moveItem(atPath: partial, toPath: target)
+            }
+        } catch {
+            try? FileManager.default.removeItem(atPath: partial)
+            throw error
+        }
+        return target
+    }
+
+    /// The last part of a Windows or Linux guest path.
+    public static func guestFileName(_ guestPath: String) -> String {
+        let name = guestPath.split(whereSeparator: { $0 == "\\" || $0 == "/" }).last.map(String.init) ?? ""
+        return name.isEmpty || name.hasSuffix(":") ? "file" : name
+    }
+
+    /// A path for `name` in `folder` that doesn't exist yet and isn't in `taken`: name, then
+    /// "name 2.ext", "name 3.ext" and so on.
+    public static func freePath(for name: String, in folder: String, taken: Set<String> = []) -> String {
+        let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+        var candidate = (folder as NSString).appendingPathComponent(name)
+        var n = 2
+        while FileManager.default.fileExists(atPath: candidate) || taken.contains(candidate) {
+            candidate = (folder as NSString).appendingPathComponent(ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
+            n += 1
+        }
+        return candidate
     }
 
     /// The guest's IP addresses, IPv4 first.
@@ -285,7 +326,7 @@ extension UTM {
     /// PowerShell that starts a program in the signed-in Windows user's desktop session, where it's
     /// visible, using a one-off scheduled task (the guest agent itself runs as SYSTEM in session 0).
     static func launchScript(program: String, arguments: String?, workingDirectory: String?, elevated: Bool) -> String {
-        func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "''") + "'" }
+        func quoted(_ s: String) -> String { psLiteral(s) }
         let isExplorer = ["explorer", "explorer.exe"].contains(program.lowercased().split(separator: "\\").last.map(String.init) ?? "")
         var action = "New-ScheduledTaskAction -Execute \(quoted(program))"
         if let arguments, !arguments.isEmpty { action += " -Argument \(quoted(arguments))" }

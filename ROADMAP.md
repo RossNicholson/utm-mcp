@@ -29,6 +29,31 @@ commit, then move on. Order agreed with Ross on 2026-11-27.
     checksum-checked image + cloud-init seed; 56 s from nothing, download included. Linux guest path
     tested live: run_command sh/none, input, exit codes, copies, sandbox.
 
+## Hardening before 1.0 (from the independent review, 2026-11-27)
+
+A. ✅ 0.15.0 **Safety** — copy_from_guest never truncates or deletes Mac files (temp + rename; collect
+   keeps existing files, unique names); strict command line (unknown flags refused, --help,
+   protect entries checked and pinned to UUIDs); read-only drops copy_from_guest; Mac folder
+   limits (--host-dir, sensitive folders always refused); number ranges checked; PowerShell
+   quoting covers curly quotes; protected VMs get no wake key or media tidy-up.
+B. 🟡 **Guest robustness** — cut-off text decodes cleanly; share_folder refuses roots/system
+   folders, grants only its account and unshare undoes it; downloads time out on stalls and
+   don't share temp files; Linux input files private; no disk shrinking; sandbox restarts the VM
+   if its snapshot fails; as_user tidies stale tasks and deletes only its own files; type_text
+   takes whitespace; share mounts can't collide; spool registry pruned.
+C. 🟡 **Long calls** — tool calls run off the async pool, can be cancelled, send progress, and
+   --max-wait suits clients that time out after a minute.
+D. 🟡 **Tool surface** — get_vm; clearer create_vm options; arguments as array or string
+   everywhere; honest annotations; fewer overlapping tools; when-to-use guidance.
+E. 🟡 **Folders** — copy_to_guest/copy_from_guest/end_sandbox collect take whole folders.
+F. 🟡 **Pointer and typing** — scaled screenshots (click in screenshot pixels); scroll, drag
+   and move in Windows; type via the guest clipboard (any keyboard layout).
+G. 🟡 **Click by name** — Windows UI Automation: find and click controls by name.
+H. 🟡 **More images and diagnostics** — Debian and Fedora cloud images; collect_diagnostics
+   (crash dumps, event log, dxdiag / journal).
+I. 🟡 **Launch housekeeping** — LICENSE, README (install, limits, ISO link), public-ready
+   developer notes, CI, CHANGELOG, tests for all of the above.
+
 ## Later
 
 - Crash evidence (dumps, WER, event log), graphics check (dxdiag summary), performance numbers.

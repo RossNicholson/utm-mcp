@@ -2,10 +2,19 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.14.0"
+let version = "0.15.0"
 let utm = UTM()
 
-/// --protect and --read-only, fixed for the life of the process so Claude can't change them.
+if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {
+    print(Policy.usage)
+    exit(0)
+}
+if CommandLine.arguments.contains("--version") {
+    print("utm-mcp \(version)")
+    exit(0)
+}
+
+/// --protect, --read-only and --host-dir, fixed for the life of the process so Claude can't change them.
 let policy: Policy = {
     do {
         return try Policy.parse(Array(CommandLine.arguments.dropFirst()))
@@ -14,6 +23,37 @@ let policy: Policy = {
         exit(2)
     }
 }()
+
+/// UUIDs of VMs that matched a --protect name, so renaming one in UTM doesn't unprotect it, and
+/// the --protect entries that matched no VM when last checked.
+final class Protection: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pinned: Set<String> = []
+    private var checked = false
+    private(set) var unmatched: [String] = []
+
+    var ids: Set<String> { lock.withLock { pinned } }
+
+    /// Pins every protected VM UTM lists now (once), and any protected `vm` seen later.
+    func pin(seeing vm: VirtualMachine?) {
+        guard !policy.protected.isEmpty else { return }
+        let firstTime = lock.withLock { () -> Bool in defer { checked = true }; return !checked }
+        if firstTime, let all = try? utm.listVMs() {
+            let missing = policy.protected.filter { entry in !all.contains { policy.isProtected($0) && ($0.id.caseInsensitiveCompare(entry) == .orderedSame || $0.name.caseInsensitiveCompare(entry) == .orderedSame) } }
+            lock.withLock {
+                for each in all where policy.isProtected(each) { pinned.insert(each.id.uppercased()) }
+                unmatched = missing
+            }
+            if !missing.isEmpty {
+                FileHandle.standardError.write(Data("utm-mcp: --protect \(missing.joined(separator: ", ")) matches no VM in UTM, so it protects nothing yet.\n".utf8))
+            }
+        }
+        if let vm, policy.isProtected(vm) { _ = lock.withLock { pinned.insert(vm.id.uppercased()) } }
+    }
+
+    func isProtected(_ vm: VirtualMachine) -> Bool { policy.isProtected(vm, pinned: ids) }
+}
+let protection = Protection()
 
 // MARK: Tool definitions
 
@@ -81,7 +121,7 @@ let tools: [Tool] = [
         description: "Return a PNG of a running VM's main display, so you can see what is on its screen. It taps Ctrl first so a display the guest turned off for being idle wakes up (set wake false to skip that). QEMU VMs don't need their window open; Apple-backend VMs do.",
         inputSchema: schema([
             "vm": vmArgument(),
-            "wake": .object(["type": "boolean", "description": "Tap Ctrl first to wake an idle display. Defaults to true."]),
+            "wake": .object(["type": "boolean", "description": "Tap Ctrl first to wake an idle display. Defaults to true (false for a protected VM, which gets no input)."]),
         ], required: ["vm"]),
         annotations: .init(readOnlyHint: true, openWorldHint: false)
     ),
@@ -92,7 +132,7 @@ let tools: [Tool] = [
         inputSchema: schema([
             "vm": vmArgument(),
             "text": .object(["type": "string", "description": "Words to look for. Leave out to list all text on screen."]),
-            "wake": .object(["type": "boolean", "description": "Tap Ctrl first to wake an idle display. Defaults to true."]),
+            "wake": .object(["type": "boolean", "description": "Tap Ctrl first to wake an idle display. Defaults to true (false for a protected VM, which gets no input)."]),
         ], required: ["vm"]),
         annotations: .init(readOnlyHint: true, openWorldHint: false)
     ),
@@ -482,22 +522,53 @@ func requireSnapshot(_ arguments: [String: Value]?, of vm: VirtualMachine) throw
     try utm.findSnapshot(try requireString(arguments, "snapshot"), of: vm)
 }
 
-func requireInt(_ arguments: [String: Value]?, _ key: String) throws -> Int {
-    guard let value = arguments?[key]?.intValue ?? arguments?[key]?.doubleValue.map({ Int($0) }) else {
+/// A whole-number argument within `range`, or nil when it's left out. Out-of-range values are
+/// refused rather than trusted: the schema's limits aren't enforced by clients, and Swift stops
+/// the whole server on an overflow.
+func intArgument(_ arguments: [String: Value]?, _ key: String, in range: ClosedRange<Int>) throws -> Int? {
+    guard let raw = arguments?[key] else { return nil }
+    if case .null = raw { return nil }
+    var number: Int?
+    if let i = raw.intValue { number = i }
+    else if let d = raw.doubleValue, d.isFinite, d == d.rounded(), abs(d) < 9e15 { number = Int(d) }
+    else if let s = raw.stringValue { number = Int(s.trimmingCharacters(in: .whitespaces)) }
+    guard let number else { throw ScriptError("\(key) must be a whole number.") }
+    guard range.contains(number) else {
+        throw ScriptError("\(key) must be from \(range.lowerBound) to \(range.upperBound); \(number) is out of range.")
+    }
+    return number
+}
+
+/// Like intArgument, but limits that are only there for sanity (timeouts) clamp instead of refusing.
+func clampedInt(_ arguments: [String: Value]?, _ key: String, _ range: ClosedRange<Int>, default fallback: Int) -> Int {
+    guard let raw = arguments?[key] else { return fallback }
+    let number = raw.intValue ?? raw.doubleValue.flatMap { $0.isFinite ? Int(max(-1e9, min(1e9, $0))) : nil } ?? fallback
+    return min(range.upperBound, max(range.lowerBound, number))
+}
+
+func requireInt(_ arguments: [String: Value]?, _ key: String, in range: ClosedRange<Int> = -1_000_000...1_000_000) throws -> Int {
+    guard let value = try intArgument(arguments, key, in: range) else {
         throw ScriptError("Missing the \(key) argument (a whole number).")
     }
     return value
 }
 
-func hostPath(_ arguments: [String: Value]?, _ key: String) throws -> String {
+/// A Mac path argument, checked against --host-dir and the private folders utm-mcp never touches.
+func hostPath(_ arguments: [String: Value]?, _ key: String, writing: Bool = false) throws -> String {
     let path = (try requireString(arguments, key) as NSString).expandingTildeInPath
     guard path.hasPrefix("/") else { throw ScriptError("\(key) must be a full path on the Mac, like ~/Downloads/app.exe.") }
-    return path
+    return try policy.checkHostPath(path, writing: writing)
 }
 
-func optionalHostPath(_ arguments: [String: Value]?, _ key: String) throws -> String? {
+func optionalHostPath(_ arguments: [String: Value]?, _ key: String, writing: Bool = false) throws -> String? {
     guard let raw = arguments?[key]?.stringValue, !raw.isEmpty else { return nil }
-    return try hostPath(arguments, key)
+    return try hostPath(arguments, key, writing: writing)
+}
+
+/// Where utm-mcp puts files nobody named a place for: ~/Downloads/utm-mcp, or the first --host-dir.
+func defaultOutputFolder(_ name: String) throws -> String {
+    let base = policy.hostDirs.first ?? (NSHomeDirectory() + "/Downloads/utm-mcp")
+    return try policy.checkHostPath((base as NSString).appendingPathComponent(name), writing: true)
 }
 
 /// The on-screen text to click: the only match, the only whole-line match, or the one asked for.
@@ -585,6 +656,8 @@ func pngSize(_ data: Data) -> (Int, Int)? {
     return (int(16), int(20))
 }
 
+let memoryRange = 256...1_048_576, coreRange = 1...128, diskRange = 1...65_536
+
 func requireVM(_ arguments: [String: Value]?) throws -> VirtualMachine {
     guard let nameOrID = arguments?["vm"]?.stringValue, !nameOrID.isEmpty else {
         throw ScriptError("Missing the vm argument (a VM name or UUID).")
@@ -593,8 +666,9 @@ func requireVM(_ arguments: [String: Value]?) throws -> VirtualMachine {
 }
 
 func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
-    let target = params.arguments?["vm"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
-    try policy.check(params.name, on: try target.map { try utm.find($0) })
+    let target = try params.arguments?["vm"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }.map { try utm.find($0) }
+    protection.pin(seeing: target)
+    try policy.check(params.name, on: target, pinned: protection.ids)
     switch params.name {
     case "install_app":
         let vm = try requireVM(params.arguments)
@@ -614,7 +688,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
     case "share_folder":
         let vm = try requireVM(params.arguments)
         let folder = params.arguments?["guest_folder"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? "C:\\Shared"
-        let shared = try utm.shareFolder(vm, guestFolder: folder, mountPoint: try optionalHostPath(params.arguments, "mount_point"))
+        let shared = try utm.shareFolder(vm, guestFolder: folder, mountPoint: try optionalHostPath(params.arguments, "mount_point", writing: true))
         return text("Shared \(shared.guestFolder) in \(vm.name) and mounted it on the Mac at \(shared.mountPoint) (smb://\(shared.address)/\(shared.shareName)). Files put in either place appear in the other. It stays mounted until the VM stops or restarts: share_folder again then. unshare_folder undoes it.")
 
     case "unshare_folder":
@@ -645,18 +719,16 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         let wanted = params.arguments?["collect"]?.arrayValue?.compactMap(\.stringValue).filter { !$0.isEmpty } ?? []
         if !wanted.isEmpty {
             let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).dateTimeSeparator(.space).timeSeparator(.omitted))
-            let folder = try optionalHostPath(params.arguments, "collect_to")
-                ?? (NSHomeDirectory() + "/Downloads/utm-mcp/\(vm.name) \(stamp)")
+            let folder = try optionalHostPath(params.arguments, "collect_to", writing: true)
+                ?? (try defaultOutputFolder("\(vm.name) \(stamp)"))
             var copied: [String] = [], failed: [String] = []
             for guestPath in wanted {
-                let name = guestPath.split(whereSeparator: { $0 == "\\" || $0 == "/" }).last.map(String.init) ?? "file"
-                let target = (folder as NSString).appendingPathComponent(name)
+                // Never over an existing file, and two guest files with one name both survive.
+                let target = UTM.freePath(for: UTM.guestFileName(guestPath), in: folder, taken: Set(copied))
                 do {
-                    try utm.copyFromGuest(guestPath: guestPath, hostPath: target, in: vm)
-                    copied.append(target)
-                } catch let error as ScriptError {
-                    try? FileManager.default.removeItem(atPath: target)
-                    failed.append("\(guestPath): \(error.message)")
+                    copied.append(try utm.copyFromGuest(guestPath: guestPath, hostPath: target, in: vm))
+                } catch {
+                    failed.append("\(guestPath): \((error as? ScriptError)?.message ?? "\(error)")")
                 }
             }
             if !failed.isEmpty && !keep {
@@ -673,9 +745,11 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 
     case "list_vms":
         struct Row: Encodable { let id, name, status, backend: String; let protected: Bool? }
-        return try json(try utm.listVMs().map {
-            Row(id: $0.id, name: $0.name, status: $0.status, backend: $0.backend, protected: policy.isProtected($0) ? true : nil)
+        let rows = try jsonText(try utm.listVMs().map {
+            Row(id: $0.id, name: $0.name, status: $0.status, backend: $0.backend, protected: protection.isProtected($0) ? true : nil)
         })
+        let missing = protection.unmatched
+        return text(missing.isEmpty ? rows : rows + "\n\nNote: utm-mcp was started with --protect \(missing.joined(separator: ", ")), which matches no VM here, so it protects nothing.")
 
     case "start_vm":
         let vm = try requireVM(params.arguments)
@@ -686,8 +760,10 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
             throw ScriptError("\(vm.name) is \(vm.status). wait_for_vm until \(vm.status == "stopping" ? "stopped" : "paused"), then start it.")
         default: break
         }
-        let seedRemoved = vm.status == "stopped" && ((try? utm.removeFinishedSeed(vm)) ?? false)
-        let ejected = vm.status == "stopped" && ((try? utm.ejectFinishedSetup(vm)) ?? false)
+        // A protected VM is started as it is: its drives aren't touched.
+        let tidy = vm.status == "stopped" && !protection.isProtected(vm)
+        let seedRemoved = tidy && ((try? utm.removeFinishedSeed(vm)) ?? false)
+        let ejected = tidy && ((try? utm.ejectFinishedSetup(vm)) ?? false)
         try utm.start(vm)
         let tidied = seedRemoved ? " Its first-boot setup had finished, so its cloud-init seed disk was taken out first." : ejected ? " Its Windows install had finished, so the installer ISOs were taken out first: it boots straight from its disk now." : ""
         return text("\(vm.status == "paused" ? "Resumed" : "Started") \(vm.name).\(tidied)")
@@ -714,7 +790,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 
     case "screenshot_vm":
         let vm = try requireVM(params.arguments)
-        let png = try utm.screenshot(vm, wake: params.arguments?["wake"]?.boolValue ?? true)
+        let png = try utm.screenshot(vm, wake: params.arguments?["wake"]?.boolValue ?? !protection.isProtected(vm))
         let size = pngSize(png).map { "\($0.0)×\($0.1) pixels. click takes coordinates in these pixels." } ?? ""
         return .init(content: [
             .image(data: png.base64EncodedString(), mimeType: "image/png", annotations: nil, _meta: nil),
@@ -781,25 +857,25 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         var x: Int, y: Int
         var target = ""
         if let wanted = params.arguments?["text"]?.stringValue, !wanted.isEmpty {
-            let spot = try pickText(wanted, match: params.arguments?["match"]?.intValue, on: vm)
+            let spot = try pickText(wanted, match: try intArgument(params.arguments, "match", in: 1...1000), on: vm)
             (x, y) = (spot.centerX, spot.centerY)
             target = " on \"\(spot.text)\""
         } else {
             guard params.arguments?["x"] != nil || params.arguments?["y"] != nil else {
                 throw ScriptError("Give either x and y, or text to click on.")
             }
-            x = try requireInt(params.arguments, "x"); y = try requireInt(params.arguments, "y")
+            x = try requireInt(params.arguments, "x", in: 0...16384); y = try requireInt(params.arguments, "y", in: 0...16384)
         }
         let raw = params.arguments?["button"]?.stringValue ?? "left"
         guard let button = MouseButton(rawValue: raw) else { throw ScriptError("Unknown button \"\(raw)\". Use left, right or middle.") }
-        let count = params.arguments?["count"]?.intValue ?? 1
+        let count = try intArgument(params.arguments, "count", in: 1...3) ?? 1
         try utm.click(vm, x: x, y: y, button: button, count: count)
         return text("\(count == 2 ? "Double-clicked" : count == 3 ? "Triple-clicked" : "Clicked") \(button.rawValue)\(target) at (\(x), \(y)) in \(vm.name).")
 
     case "find_text":
         let vm = try requireVM(params.arguments)
         let wanted = params.arguments?["text"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
-        let found = try utm.findText(wanted, on: vm, wake: params.arguments?["wake"]?.boolValue ?? true)
+        let found = try utm.findText(wanted, on: vm, wake: params.arguments?["wake"]?.boolValue ?? !protection.isProtected(vm))
         if found.isEmpty {
             return text(wanted.map { "\"\($0)\" isn't on \(vm.name)'s screen (as far as text recognition can tell). find_text without text lists what is." }
                 ?? "No text recognised on \(vm.name)'s screen. It may be blank or asleep: take a screenshot_vm.")
@@ -811,7 +887,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         let wanted = try requireString(params.arguments, "text")
         let gone = params.arguments?["gone"]?.boolValue ?? false
         let timeout = Double(max(1, min(1800, params.arguments?["timeout_seconds"]?.intValue ?? 300)))
-        guard let result = try utm.waitForText(wanted, gone: gone, on: vm, timeout: timeout) else {
+        guard let result = try utm.waitForText(wanted, gone: gone, on: vm, timeout: timeout, wake: !protection.isProtected(vm)) else {
             return text("Gave up after \(Int(timeout))s: \"\(wanted)\" is \(gone ? "still" : "not") on \(vm.name)'s screen. Take a screenshot_vm to see what it shows.", isError: true)
         }
         if gone { return text("\"\(wanted)\" has gone from \(vm.name)'s screen (after \(result.seconds)s).") }
@@ -844,7 +920,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
     case "check_command":
         let vm = try requireVM(params.arguments)
         let wait = Double(max(0, min(1800, params.arguments?["wait_seconds"]?.intValue ?? 60)))
-        let result = try utm.commandResult(pid: try requireInt(params.arguments, "pid"), timeout: wait, in: vm)
+        let result = try utm.commandResult(pid: try requireInt(params.arguments, "pid", in: 0...Int(Int32.max)), timeout: wait, in: vm)
         return text(describe(result), isError: result.exited && result.exitCode != 0)
 
     case "read_guest_file":
@@ -886,8 +962,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
     case "copy_from_guest":
         let vm = try requireVM(params.arguments)
         let from = try requireString(params.arguments, "guest_path")
-        let to = try hostPath(params.arguments, "host_path")
-        try utm.copyFromGuest(guestPath: from, hostPath: to, in: vm)
+        let to = try utm.copyFromGuest(guestPath: from, hostPath: try hostPath(params.arguments, "host_path", writing: true), in: vm)
         let size = (try? FileManager.default.attributesOfItem(atPath: to)[.size] as? Int) ?? nil
         return text("Copied \(from) from \(vm.name) to \(to)\(size.map { " (\($0) bytes)" } ?? "").")
 
@@ -936,7 +1011,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         }
         guard let os = GuestOS(rawValue: rawOS) else { throw ScriptError("Unknown os \"\(rawOS)\". Use windows11, linux or other.") }
         let iso = try optionalHostPath(params.arguments, "iso")
-        let folder = try optionalHostPath(params.arguments, "folder")
+        let folder = try optionalHostPath(params.arguments, "folder", writing: true)
         let a = params.arguments
         var setup: WindowsSetup?
         if os == .windows11, let iso, a?["unattended"]?.boolValue ?? true {
@@ -953,9 +1028,9 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         }
         let spec = NewVM(
             name: name, os: os, iso: iso,
-            memoryMiB: params.arguments?["memory_mb"]?.intValue ?? (os == .windows11 ? 8192 : 4096),
-            cpuCores: params.arguments?["cpu_cores"]?.intValue ?? 4,
-            diskGiB: params.arguments?["disk_gb"]?.intValue ?? (os == .windows11 ? 128 : 64),
+            memoryMiB: try intArgument(params.arguments, "memory_mb", in: memoryRange) ?? (os == .windows11 ? 8192 : 4096),
+            cpuCores: try intArgument(params.arguments, "cpu_cores", in: coreRange) ?? 4,
+            diskGiB: try intArgument(params.arguments, "disk_gb", in: diskRange) ?? (os == .windows11 ? 128 : 64),
             architecture: params.arguments?["architecture"]?.stringValue ?? "aarch64",
             folder: folder, windowsSetup: setup)
         var vm = try utm.createVM(spec)
@@ -989,7 +1064,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 
     case "clone_vm":
         let vm = try requireVM(params.arguments)
-        let done = try utm.clone(vm, as: try requireString(params.arguments, "name"), toFolder: try optionalHostPath(params.arguments, "folder"))
+        let done = try utm.clone(vm, as: try requireString(params.arguments, "name"), toFolder: try optionalHostPath(params.arguments, "folder", writing: true))
         let took = done.seconds < 2 ? "under 2s" : "\(done.seconds)s"
         let cost = done.copyOnWrite
             ? "It's an APFS clone (\(took)): it shares its \(Volumes.gigabytes(done.size)) of unchanged data with \(vm.name), so it only takes space for what changes in it. delete_vm gets rid of it."
@@ -1007,8 +1082,8 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         guard vm.status == "stopped" else { throw ScriptError("\(vm.name) has to be stopped to change its settings. Use stop_vm first.") }
         let args = params.arguments
         var changed: [String] = []
-        let name = args?["name"]?.stringValue, memory = args?["memory_mb"]?.intValue
-        let cores = args?["cpu_cores"]?.intValue, notes = args?["notes"]?.stringValue
+        let name = args?["name"]?.stringValue, memory = try intArgument(args, "memory_mb", in: memoryRange)
+        let cores = try intArgument(args, "cpu_cores", in: coreRange), notes = args?["notes"]?.stringValue
         if name != nil || memory != nil || cores != nil || notes != nil {
             try utm.configure(vm, name: name, memoryMiB: memory, cpuCores: cores, notes: notes)
             if let name { changed.append("name \(name)") }
@@ -1016,7 +1091,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
             if let cores { changed.append("\(cores) CPU cores") }
             if notes != nil { changed.append("notes") }
         }
-        if let disk = args?["disk_gb"]?.intValue {
+        if let disk = try intArgument(args, "disk_gb", in: diskRange) {
             try utm.growDisk(vm, toGiB: disk)
             changed.append("disk \(disk) GiB (extend the partition inside the guest to use it)")
         }
@@ -1027,7 +1102,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         let vm = try requireVM(params.arguments)
         guard vm.status == "stopped" else { throw ScriptError("\(vm.name) has to be stopped to change its drives. Use stop_vm first.") }
         let iso = try hostPath(params.arguments, "iso")
-        try utm.setISO(iso, of: vm, drive: params.arguments?["drive"]?.intValue ?? 1)
+        try utm.setISO(iso, of: vm, drive: try intArgument(params.arguments, "drive", in: 1...16) ?? 1)
         return text("Inserted \((iso as NSString).lastPathComponent) in \(vm.name).")
 
     case "install_guest_tools":
@@ -1062,11 +1137,6 @@ await server.withMethodHandler(CallTool.self) { params in
     } catch {
         return text("\(error)", isError: true)
     }
-}
-
-if CommandLine.arguments.contains("--version") {
-    print("utm-mcp \(version)")
-    exit(0)
 }
 
 try await server.start(transport: StdioTransport())
@@ -1105,8 +1175,8 @@ func createCloudVM(name: String, arguments: [String: Value]?) throws -> CallTool
                            password: password, sshKeys: keys, hostname: CloudSetup.hostname(for: name), packages: packages)
     let started = Date()
     var vm = try utm.createCloudVM(name: name, image: image, setup: setup,
-                                   memoryMiB: a?["memory_mb"]?.intValue ?? 4096, cpuCores: a?["cpu_cores"]?.intValue ?? 4,
-                                   diskGiB: a?["disk_gb"]?.intValue ?? 32, folder: try optionalHostPath(a, "folder"))
+                                   memoryMiB: try intArgument(a, "memory_mb", in: memoryRange) ?? 4096, cpuCores: try intArgument(a, "cpu_cores", in: coreRange) ?? 4,
+                                   diskGiB: try intArgument(a, "disk_gb", in: diskRange) ?? 32, folder: try optionalHostPath(a, "folder", writing: true))
     let path = (try? utm.bundlePath(of: vm)) ?? "UTM's storage"
     var lines = ["Created \(vm.name) (\(vm.id)) at \(path) from \(what)\(downloadNote): user \(setup.username) (sudo without a password\(password == nil ? "; no password, signed in on the VM's screen" : "")), hostname \(setup.hostname)\(keys.isEmpty ? "" : ", \(keys.count) SSH key\(keys.count == 1 ? "" : "s")")\(packages.isEmpty ? "" : ", plus \(packages.joined(separator: ", "))")."]
     guard a?["start"]?.boolValue ?? true else {

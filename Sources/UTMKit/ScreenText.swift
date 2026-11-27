@@ -173,12 +173,12 @@ extension UTM {
     /// Waits until `query` is on screen (or, with `gone`, no longer is). Returns the matches when
     /// it appeared (empty when it went), or nil if `timeout` passed first.
     public func waitForText(_ query: String, gone: Bool = false, on vm: VirtualMachine, timeout: TimeInterval,
-                            every interval: TimeInterval = 2) throws -> (matches: [TextOnScreen], seconds: Int)? {
+                            every interval: TimeInterval = 2, wake allowWake: Bool = true) throws -> (matches: [TextOnScreen], seconds: Int)? {
         let start = Date()
         var lastWake = Date.distantPast
         while true {
             // Keep the display awake, but don't tap a key on every look.
-            let wake = Date().timeIntervalSince(lastWake) > 60
+            let wake = allowWake && Date().timeIntervalSince(lastWake) > 60
             if wake { lastWake = Date() }
             let matches = try findText(query, on: vm, wake: wake)
             if gone ? matches.isEmpty : !matches.isEmpty {

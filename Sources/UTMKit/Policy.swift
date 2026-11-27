@@ -4,57 +4,115 @@ import Foundation
 ///
 ///     utm-mcp --protect "Windows 11 Dev" --protect 922E5465-…   # look, don't touch
 ///     utm-mcp --read-only                                         # look only, every VM
+///     utm-mcp --host-dir ~/VMShare                                # Mac files only from/to here
 public struct Policy: Equatable, Sendable {
     /// VM names (any capitalisation) or UUIDs that may only be looked at.
     public var protected: [String]
     /// Only tools that change nothing are offered.
     public var readOnly: Bool
+    /// When set, every Mac path a tool reads or writes must be inside one of these folders.
+    public var hostDirs: [String]
 
-    public init(protected: [String] = [], readOnly: Bool = false) {
+    public init(protected: [String] = [], readOnly: Bool = false, hostDirs: [String] = []) {
         self.protected = protected
         self.readOnly = readOnly
+        self.hostDirs = hostDirs
     }
 
-    /// Tools that only look: they change nothing in UTM or the VM.
+    /// Tools that only look: they change nothing in UTM, the VM or on the Mac. The tools
+    /// offered with --read-only.
     public static let lookingTools: Set<String> = [
         "list_vms", "screenshot_vm", "list_snapshots", "get_vm_ip",
-        "read_guest_file", "copy_from_guest", "check_command", "wait_for_vm", "find_text", "wait_for_text",
+        "read_guest_file", "check_command", "wait_for_vm", "find_text", "wait_for_text",
     ]
 
-    /// Also allowed on a protected VM: they add something without changing what's there.
-    public static let protectedAlsoAllows: Set<String> = ["start_vm", "create_snapshot", "clone_vm"]
+    /// Also allowed on a protected VM: they read it, or add something without changing what's
+    /// there. (copy_from_guest writes on the Mac, so it isn't a looking tool, but it leaves the
+    /// VM as it was.)
+    public static let protectedAlsoAllows: Set<String> = ["copy_from_guest", "start_vm", "create_snapshot", "clone_vm"]
+
+    public static let usage = """
+        utm-mcp: an MCP server (stdio) that drives UTM virtual machines.
+
+        Usage: utm-mcp [--protect VM]... [--read-only] [--host-dir FOLDER]...
+
+          --protect VM       Let this VM (name or UUID) be looked at but not changed. Repeatable.
+                             A name is pinned to the VM's UUID the first time it's seen, so
+                             renaming the VM in UTM doesn't drop the protection.
+          --read-only        Offer only the tools that look; change nothing anywhere.
+          --host-dir FOLDER  Only read and write Mac files inside FOLDER. Repeatable. Without it,
+                             any folder is allowed except private ones (~/.ssh, keychains, ...).
+          --version          Print the version.
+          --help             Print this.
+
+        Environment: UTM_MCP_CACHE  folder for downloaded cloud images (default ~/Library/Caches/utm-mcp).
+        """
 
     public enum ParseError: Error, Equatable, CustomStringConvertible {
         case missingValue(String)
+        case unknown(String)
         public var description: String {
             switch self {
-            case .missingValue(let flag): "\(flag) needs a VM name or UUID after it."
+            case .missingValue(let flag): "\(flag) needs a value after it."
+            case .unknown(let flag): "unknown option \(flag). Run utm-mcp --help for the options. It didn't start, so no protection was silently lost."
             }
         }
     }
 
-    /// Reads --protect NAME (repeatable, also --protect=NAME) and --read-only.
+    /// Reads the command line. Anything it doesn't know is an error: a mistyped --read-only
+    /// mustn't quietly start a server with full access.
     public static func parse(_ arguments: [String]) throws -> Policy {
         var policy = Policy()
         var index = 0
+        func value(_ flag: String) throws -> String {
+            guard index + 1 < arguments.count, !arguments[index + 1].hasPrefix("--"), !arguments[index + 1].isEmpty else {
+                throw ParseError.missingValue(flag)
+            }
+            index += 1
+            return arguments[index]
+        }
         while index < arguments.count {
             let argument = arguments[index]
-            if argument == "--read-only" {
-                policy.readOnly = true
-            } else if argument == "--protect" {
-                guard index + 1 < arguments.count, !arguments[index + 1].hasPrefix("--") else {
-                    throw ParseError.missingValue(argument)
+            switch argument {
+            case "--read-only": policy.readOnly = true
+            case "--protect": policy.protected.append(try value(argument))
+            case "--host-dir": policy.hostDirs.append(standardise(try value(argument)))
+            case "--help", "-h", "--version": break  // handled before parsing
+            default:
+                guard let (flag, rest) = split(argument), ["--protect", "--host-dir"].contains(flag) else {
+                    throw ParseError.unknown(argument)
                 }
-                policy.protected.append(arguments[index + 1])
-                index += 1
-            } else if argument.hasPrefix("--protect=") {
-                let value = String(argument.dropFirst("--protect=".count))
-                guard !value.isEmpty else { throw ParseError.missingValue("--protect") }
-                policy.protected.append(value)
+                guard !rest.isEmpty else { throw ParseError.missingValue(flag) }
+                if flag == "--protect" { policy.protected.append(rest) } else { policy.hostDirs.append(standardise(rest)) }
             }
             index += 1
         }
         return policy
+    }
+
+    private static func split(_ argument: String) -> (String, String)? {
+        guard argument.hasPrefix("--"), let equals = argument.firstIndex(of: "=") else { return nil }
+        return (String(argument[..<equals]), String(argument[argument.index(after: equals)...]))
+    }
+
+    static func standardise(_ path: String) -> String {
+        let expanded = (path as NSString).expandingTildeInPath
+        let absolute = expanded.hasPrefix("/") ? expanded : FileManager.default.currentDirectoryPath + "/" + expanded
+        return realPath(absolute)
+    }
+
+    /// The path with symlinks resolved as far as it exists (so a link can't lead out of a
+    /// --host-dir or into a private folder), and the rest appended.
+    static func realPath(_ path: String) -> String {
+        var existing = URL(fileURLWithPath: path).standardizedFileURL
+        var rest: [String] = []
+        while !FileManager.default.fileExists(atPath: existing.path) && existing.path != "/" {
+            rest.insert(existing.lastPathComponent, at: 0)
+            existing.deleteLastPathComponent()
+        }
+        var resolved = existing.resolvingSymlinksInPath()
+        for part in rest { resolved.appendPathComponent(part) }
+        return resolved.path
     }
 
     /// Whether the tool appears in the tool list at all.
@@ -62,19 +120,59 @@ public struct Policy: Equatable, Sendable {
         !readOnly || Self.lookingTools.contains(tool)
     }
 
-    public func isProtected(_ vm: VirtualMachine) -> Bool {
-        protected.contains { entry in
+    /// `pinned` holds the UUIDs of VMs that matched a protected name when first seen.
+    public func isProtected(_ vm: VirtualMachine, pinned: Set<String> = []) -> Bool {
+        pinned.contains(vm.id.uppercased()) || protected.contains { entry in
             entry.caseInsensitiveCompare(vm.id) == .orderedSame || entry.caseInsensitiveCompare(vm.name) == .orderedSame
         }
     }
 
     /// Throws if `tool` may not be used (on `vm`, when it acts on one).
-    public func check(_ tool: String, on vm: VirtualMachine?) throws {
+    public func check(_ tool: String, on vm: VirtualMachine?, pinned: Set<String> = []) throws {
         if readOnly && !Self.lookingTools.contains(tool) {
             throw ScriptError("utm-mcp is running read-only (--read-only), so \(tool) isn't available. Only the tools that look (listed by tools/list) can be used.")
         }
-        if let vm, isProtected(vm), !Self.lookingTools.contains(tool), !Self.protectedAlsoAllows.contains(tool) {
+        if let vm, isProtected(vm, pinned: pinned), !Self.lookingTools.contains(tool), !Self.protectedAlsoAllows.contains(tool) {
             throw ScriptError("\(vm.name) is protected (utm-mcp was started with --protect), so \(tool) can't be used on it. It can be looked at (screenshots, snapshots list, reading and copying out files), started, snapshotted and cloned. To change it, the person running utm-mcp has to remove --protect from its command line.")
         }
+    }
+
+    // MARK: Mac paths
+
+    /// Private places on the Mac no tool reads from or writes to, whatever --host-dir says:
+    /// credentials, keychains, mail and messages, and (for writing) files that run code later.
+    static func privatePaths(home: String) -> (read: [String], write: [String]) {
+        let read = [
+            ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".netrc", ".npmrc", ".pypirc",
+            ".config/gh", ".config/gcloud", ".git-credentials", ".claude", ".claude.json",
+            "Library/Keychains", "Library/Cookies", "Library/Mail", "Library/Messages",
+            "Library/Application Support/com.apple.TCC", "Library/Safari",
+            "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
+        ].map { home + "/" + $0 }
+        let write = read + [
+            ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".profile",
+            ".config", "Library/LaunchAgents", "Library/Preferences",
+        ].map { home + "/" + $0 } + ["/etc", "/private/etc", "/Library/LaunchAgents", "/Library/LaunchDaemons", "/System", "/usr", "/bin", "/sbin"]
+        return (read, write)
+    }
+
+    static func isInside(_ path: String, _ folder: String) -> Bool {
+        path == folder || path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
+    }
+
+    /// Checks a Mac path a tool is about to read (`writing` false) or write, and returns it with
+    /// symlinks resolved. Text on a VM's screen or in its files can talk an AI into things, so
+    /// private folders are always off limits, and --host-dir narrows everything to its folders.
+    public func checkHostPath(_ path: String, writing: Bool, home: String = NSHomeDirectory()) throws -> String {
+        let real = Self.realPath(path)
+        let realHome = Self.realPath(home)
+        let (read, write) = Self.privatePaths(home: realHome)
+        if let hit = (writing ? write : read).first(where: { Self.isInside(real, $0) }) {
+            throw ScriptError("\(path) is in \(hit.replacingOccurrences(of: realHome, with: "~")), which utm-mcp never \(writing ? "writes to" : "reads from"): it holds private or start-up files. Use another folder.")
+        }
+        if !hostDirs.isEmpty && !hostDirs.contains(where: { Self.isInside(real, $0) }) {
+            throw ScriptError("\(path) is outside the Mac folders utm-mcp may use (--host-dir \(hostDirs.joined(separator: ", "))). Use a path inside one of them.")
+        }
+        return real
     }
 }

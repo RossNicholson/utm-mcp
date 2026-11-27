@@ -141,7 +141,7 @@ extension UTM {
     /// The PowerShell that installs `path` in the guest and prints an InstallReport as JSON.
     /// `arguments` replace the silent switches for an .exe, and are added after them for an .msi.
     static func installScript(path: String, kind: InstallerKind, arguments: String?, timeout: Int, deleteAfter: Bool) -> String {
-        func ps(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "''") + "'" }
+        func ps(_ s: String) -> String { psLiteral(s) }
         let id = UUID().uuidString.prefix(8).lowercased()
         let log = "C:\\Windows\\Temp\\utm-mcp-install-\(id).log"
         func switches(_ k: InstallerKind) -> String { ps(k.silentArguments(log: log)) }

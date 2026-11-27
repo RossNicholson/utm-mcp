@@ -14,7 +14,7 @@ extension UTM {
 
     /// The runner, run as the user from their Temp folder ($PSScriptRoot).
     static func userRunner(command: String, shell: GuestShell, arguments: [String], hasInput: Bool) -> String {
-        func ps(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "''") + "'" }
+        func ps(_ s: String) -> String { psLiteral(s) }
         let file: String
         let argumentList: String?  // a PowerShell expression
         switch shell {

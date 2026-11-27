@@ -60,7 +60,29 @@ import Testing
     #expect(path == "powershell.exe")
     #expect(args.contains("-EncodedCommand"))
     let encoded = Data(base64Encoded: args.last!)!
-    #expect(String(data: encoded, encoding: .utf16LittleEndian)!.contains("Create('Write-Output \"hi\"')"))
+    let script = String(data: encoded, encoding: .utf16LittleEndian)!
+    let inner = Data("Write-Output \"hi\"".utf8).base64EncodedString()
+    #expect(script.contains("FromBase64String('\(inner)')"))
+}
+
+@Test func powershellLiteralsDoubleEveryKindOfSingleQuote() {
+    #expect(psLiteral("It's") == "'It''s'")
+    #expect(psLiteral("It\u{2019}s") == "'It\u{2019}\u{2019}s'")
+    #expect(psLiteral("\u{2018}a\u{201A}b\u{201B}") == "'\u{2018}\u{2018}a\u{201A}\u{201A}b\u{201B}\u{201B}'")
+    #expect(psLiteral("\"plain\"") == "'\"plain\"'")
+}
+
+@Test func guestFileNamesAndFreePaths() throws {
+    #expect(UTM.guestFileName("C:\\Windows\\Temp\\app.log") == "app.log")
+    #expect(UTM.guestFileName("/var/log/syslog") == "syslog")
+    #expect(UTM.guestFileName("C:") == "file")
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("free-\(UUID())").path
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: folder) }
+    #expect(UTM.freePath(for: "log.txt", in: folder) == folder + "/log.txt")
+    FileManager.default.createFile(atPath: folder + "/log.txt", contents: nil)
+    #expect(UTM.freePath(for: "log.txt", in: folder) == folder + "/log 2.txt")
+    #expect(UTM.freePath(for: "log.txt", in: folder, taken: [folder + "/log 2.txt"]) == folder + "/log 3.txt")
 }
 
 @Test func parsesGuestCommandResult() throws {

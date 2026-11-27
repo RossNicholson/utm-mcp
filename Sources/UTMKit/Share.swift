@@ -39,7 +39,7 @@ extension UTM {
     /// PowerShell that shares `folder` as `share`, readable and writable by the share account
     /// (and the guest's own users), and lets SMB in from the Mac's side of the network only.
     static func shareScript(folder: String, share: String, password: String) -> String {
-        func ps(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "''") + "'" }
+        func ps(_ s: String) -> String { psLiteral(s) }
         return """
             $ErrorActionPreference = 'Stop'
             $folder = \(ps(folder)); $share = \(ps(share)); $user = \(ps(shareAccount))
@@ -68,7 +68,7 @@ extension UTM {
 
     /// PowerShell that undoes `shareScript`, leaving the folder and its files where they are.
     static func unshareScript(share: String) -> String {
-        func ps(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "''") + "'" }
+        func ps(_ s: String) -> String { psLiteral(s) }
         return """
             $share = \(ps(share)); $user = \(ps(shareAccount))
             $path = (Get-SmbShare -Name $share -ErrorAction SilentlyContinue).Path

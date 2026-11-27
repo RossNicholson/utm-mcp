@@ -1,5 +1,16 @@
 import Foundation
 
+/// A PowerShell single-quoted string. PowerShell treats the curly quotes ‘ ’ ‚ ‛ as single quotes
+/// too, so they're doubled as well, or text like "It’s" would end the string early.
+func psLiteral(_ s: String) -> String {
+    var out = "'"
+    for c in s.unicodeScalars {
+        if c == "'" || (0x2018...0x201B).contains(c.value) { out.unicodeScalars.append(c) }
+        out.unicodeScalars.append(c)
+    }
+    return out + "'"
+}
+
 /// Files in the guest that a command's stdout and stderr (and stdin, if given) go through.
 ///
 /// The guest agent returns a command's whole output in one message, and much over ~20 KB jams
@@ -129,7 +140,7 @@ extension UTM {
         let commandLine = shell == .cmd
             ? "/d /s /c \"\(command)\""
             : child.arguments.map(windowsQuote).joined(separator: " ")
-        func ps(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "''") + "'" }
+        func ps(_ s: String) -> String { psLiteral(s) }
         var lines = [
             "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'",
             consoleUTF8,

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import UTMKit
 
@@ -47,4 +48,52 @@ let scratch = VirtualMachine(id: "11111111-2222-3333-4444-555555555555", name: "
 @Test func refusalExplainsHowToChangeIt() {
     let error = #expect(throws: ScriptError.self) { try Policy(protected: ["Windows 11 Dev"]).check("stop_vm", on: dev) }
     #expect(error?.message.contains("--protect") == true)
+}
+
+@Test func unknownOptionsAreRefused() {
+    for bad in ["--readonly", "--protec", "-p", "--protect-vm", "Windows", "--host-dirs=/tmp"] {
+        #expect(throws: Policy.ParseError.unknown(bad), "\(bad)") { try Policy.parse([bad]) }
+    }
+    #expect(throws: Policy.ParseError.missingValue("--host-dir")) { try Policy.parse(["--host-dir"]) }
+    #expect(throws: Policy.ParseError.missingValue("--protect")) { try Policy.parse(["--protect="]) }
+    #expect((try? Policy.parse(["--help", "--version"])) == Policy())
+}
+
+@Test func pinnedProtectionSurvivesARename() {
+    let renamed = VirtualMachine(id: dev.id, name: "Renamed", status: "started", backend: "qemu")
+    let policy = Policy(protected: ["Windows 11 Dev"])
+    #expect(!policy.isProtected(renamed))
+    #expect(policy.isProtected(renamed, pinned: [dev.id.uppercased()]))
+    #expect(throws: ScriptError.self) { try policy.check("stop_vm", on: renamed, pinned: [dev.id.uppercased()]) }
+}
+
+@Test func readOnlyDoesNotWriteToTheMac() {
+    let policy = Policy(readOnly: true)
+    #expect(!policy.offers("copy_from_guest"))
+    // Every looking tool really is one: none may be marked as changing anything.
+    #expect(!Policy.lookingTools.contains("copy_from_guest"))
+}
+
+@Test func privateMacFoldersAreNeverUsed() throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("home-\(UUID())").path
+    let policy = Policy()
+    #expect(throws: ScriptError.self) { try policy.checkHostPath(home + "/.ssh/id_ed25519", writing: false, home: home) }
+    #expect(throws: ScriptError.self) { try policy.checkHostPath(home + "/.zshrc", writing: true, home: home) }
+    #expect(throws: ScriptError.self) { try policy.checkHostPath(home + "/Library/LaunchAgents/x.plist", writing: true, home: home) }
+    #expect(throws: ScriptError.self) { try policy.checkHostPath("/etc/hosts", writing: true, home: home) }
+    _ = try policy.checkHostPath(home + "/.zshrc", writing: false, home: home)  // reading it is fine
+    _ = try policy.checkHostPath(home + "/Downloads/app.exe", writing: true, home: home)
+}
+
+@Test func hostDirsLimitEverything() throws {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("share-\(UUID())")
+    try FileManager.default.createDirectory(at: base.appendingPathComponent("in"), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let policy = try Policy.parse(["--host-dir", base.appendingPathComponent("in").path])
+    _ = try policy.checkHostPath(base.appendingPathComponent("in/new/file.txt").path, writing: true)
+    #expect(throws: ScriptError.self) { try policy.checkHostPath(base.appendingPathComponent("out.txt").path, writing: false) }
+    #expect(throws: ScriptError.self) { try policy.checkHostPath(base.appendingPathComponent("in/../out.txt").path, writing: true) }
+    // A symlink inside can't lead outside.
+    try FileManager.default.createSymbolicLink(atPath: base.appendingPathComponent("in/link").path, withDestinationPath: base.path)
+    #expect(throws: ScriptError.self) { try policy.checkHostPath(base.appendingPathComponent("in/link/out.txt").path, writing: true) }
 }
