@@ -70,6 +70,14 @@ Claude calls `create_vm` with `start: true`, then `wait_for_vm` until `agent`. I
 
 Language, keyboard and time zone follow your Mac unless you say otherwise (`locale`, `keyboard`, `time_zone`). `unattended: false` gives the by-hand install instead.
 
+## A Linux VM in a minute
+
+> *"Make me an Ubuntu VM called Build Box with git and build-essential."*
+
+`create_vm` with `os: ubuntu` downloads Ubuntu's official Arm64 cloud image once (checked against Ubuntu's SHA256SUMS and cached in `~/Library/Caches/utm-mcp`, or `$UTM_MCP_CACHE`), makes the VM from it and boots it. On first boot cloud-init sets up a user (`dev`, sudo without a password, signed in on the VM's screen unless you give a password), your Mac's SSH public keys, the hostname, any `packages` you list, and the QEMU guest agent. `create_vm` returns when all that's done: 56 seconds from nothing on our test, download included. Then `run_command` with `shell: sh` and the file tools work, and so do sandboxes and clones.
+
+`cloud_image` takes another distribution's Arm64 cloud image from your Mac instead (Debian's genericcloud image, say). The small setup disk is taken out the next time utm-mcp starts the VM.
+
 ## The tools
 
 36 tools. Every one is marked read-only or destructive, so your AI app knows which to ask you about first.
@@ -102,7 +110,7 @@ Language, keyboard and time zone follow your Mac unless you say otherwise (`loca
 | `share_folder` / `unshare_folder` | Windows: shares a folder in the VM (`C:\Shared` by default) and mounts it on your Mac, in `/Volumes` under the VM's name, so big files move both ways at disk speed and show in Finder. |
 | `launch_app` | Windows: opens a program on the signed-in user's desktop, where you can see it and Claude can drive it. Use it to start the app you're testing. Says whether it started, exited straight away (with its exit code) or couldn't be found. |
 | `get_vm_ip` | The VM's IP addresses, to reach a server running inside it. |
-| `create_vm` | Makes a new VM ready to install from an ISO, in UTM's storage or a folder you choose (an external drive, say). `windows11` sets it up like UTM's own Windows wizard: TPM 2.0, UEFI, NVMe disk, 3D-capable display. **With a Windows ISO it installs hands-off:** a small setup disk holds an answer file that creates the account (`dev`, no password, unless you say otherwise), sets the language, keyboard and time zone (your Mac's unless you say otherwise) and skips every setup screen, then installs UTM's guest tools at first sign-in. With `start: true` it also starts the VM and presses the boot key, so `create_vm` then `wait_for_vm` until `agent` gives a ready Windows VM with no clicks. `gpu_3d` installs UTM's experimental 3D (DirectX) driver as well; `unattended: false` gives the by-hand install. |
+| `create_vm` | `os: ubuntu` makes a ready-to-use Ubuntu 24.04 (or 22.04) VM from Ubuntu's official Arm cloud image in about a minute, no installer: see below. Otherwise it makes a new VM ready to install from an ISO, in UTM's storage or a folder you choose (an external drive, say). `windows11` sets it up like UTM's own Windows wizard: TPM 2.0, UEFI, NVMe disk, 3D-capable display. **With a Windows ISO it installs hands-off:** a small setup disk holds an answer file that creates the account (`dev`, no password, unless you say otherwise), sets the language, keyboard and time zone (your Mac's unless you say otherwise) and skips every setup screen, then installs UTM's guest tools at first sign-in. With `start: true` it also starts the VM and presses the boot key, so `create_vm` then `wait_for_vm` until `agent` gives a ready Windows VM with no clicks. `gpu_3d` installs UTM's experimental 3D (DirectX) driver as well; `unattended: false` gives the by-hand install. |
 | `clone_vm` | Copies a stopped VM, disks and snapshots included, with its own UUID and MAC address. By default the copy goes next to the original, which on APFS is an instant clone: a 40 GB Windows VM copies in under 2 seconds and only uses space for what changes in the copy, so throwaway copies are cheap. A folder on another drive means a full copy, checked against free space first. |
 | `configure_vm` | Changes a stopped VM's name, memory, CPU cores or notes, or grows its disk. |
 | `set_iso` | Puts an ISO in a stopped VM's CD/USB drive. |
@@ -131,11 +139,11 @@ The hands-off Windows install uses an `Autounattend.xml` answer file, the standa
 
 ## Privacy
 
-utm-mcp makes no network requests. It has no analytics or account. (UTM downloads its own guest tools the first time a Windows VM needs them.) Screenshots are written to a temporary file, read and deleted straight away, and text on screen is read on your Mac, not by an online service. Files only move between your Mac and a VM when you ask for it.
+utm-mcp makes no network requests, except to cloud-images.ubuntu.com when you ask for an Ubuntu VM (for the image and its checksums). It has no analytics or account. (UTM downloads its own guest tools the first time a Windows VM needs them.) Screenshots are written to a temporary file, read and deleted straight away, and text on screen is read on your Mac, not by an online service. Files only move between your Mac and a VM when you ask for it.
 
 `share_folder` uses Windows' own file sharing: a hidden local account in the VM with a new random password each time, a firewall rule that only lets in your Mac's side of the VM network, and macOS's own network-drive mounting, so the password is never on a command line or stored. `unshare_folder` removes all of it again.
 
-If you give a hands-off Windows install a password, it's stored in plain text in the answer file on the setup ISO in the VM's folder, which is how Windows Setup needs it. The default is no password.
+If you give a hands-off Windows install a password, it's stored in plain text in the answer file on the setup ISO in the VM's folder, which is how Windows Setup needs it. The same goes for an Ubuntu VM's password on its cloud-init setup disk, which is removed after first boot. The default is no password.
 
 What it returns goes to your AI app, and from there to that app's model provider: VM names, statuses and, when asked, screenshots, command output and file contents from inside the VM. Don't ask for any of those from a VM holding something you wouldn't paste into the chat.
 

@@ -85,6 +85,14 @@ accept licence terms (Windows, guest tools) without asking.
 - Test-harness trap: every mcp_call.py run is a NEW server, so its first find_text/wait_for_text
   pays the ~30 s Vision cold start (screenshot taken at t=0, result at t=30). The server now warms
   Vision in the background at launch; long-lived sessions don't see this.
+- Cloud images: `make new virtual machine` accepts {interface:VirtIO, source:POSIX file img} and copies
+  it into Data/ (an .iso source becomes <name>.qcow2). Imported drives report no guest size; set one
+  with update configuration to grow. The cloud-init seed MUST be a fixed VirtIO disk: on a removable
+  USB drive cloud-init never found it (booted with image defaults, hostname "ubuntu"). Removable
+  drives can't be VirtIO ("Device ... is not removable"). "nd" is reserved in AppleScript.
+  After the seed is removed cloud-init status says "disabled": expected, setup is kept.
+  The Linux guest agent creates files as root:root 666; fixLinuxOwnership gives new ones the
+  folder's owner and 644.
 - UTM QEMU shared folders can't be scripted: AppleScript only sets "directory share mode"; the folder
   is a sandboxed bookmark in UTM's prefs Registry (SharedDirectories) that only UTM's picker makes.
   So share_folder goes VM -> Mac: SMB share + hidden local account (random password each call) +
@@ -134,7 +142,10 @@ through the MCP, commit + tag, report, then wait for "carry on with step N".
   checked. qcow2 backing files dropped: APFS clones are instant AND independent of the original.
   UTM's own `duplicate` (old default) copied into UTM's storage on the internal drive (full copy).
   A Windows clone keeps the original's computer name.
-- Next: step 10 Linux cloud images.
+- 0.14.0 step 10 cloud images (2026-11-27): create_vm os ubuntu / cloud_image. Image cached in
+  $UTM_MCP_CACHE (Ross's registration: /Volumes/t7ssd/DevTools/utm-mcp-cache) else ~/Library/Caches/utm-mcp.
+  Live: 24.04 from nothing in 56s; 22.04 with password + key; sandbox rollback; seed removed on restart.
+- ROADMAP steps 1-10 all done. Next: 1.0 (signing, tap, public repo, demo, release, MCP registry) — ask Ross.
 
 31 tools. Ross doesn't mind what happens to any VM, and anything may be installed in them
 (2026-11-27). 1.0 (signing, Homebrew tap, public repo) is approved but comes after the roadmap.

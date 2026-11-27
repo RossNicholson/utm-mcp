@@ -25,8 +25,9 @@ commit, then move on. Order agreed with Ross on 2026-11-27.
 7. ✅ 0.11.0 **Run as the signed-in user** with output captured (run_command as_user, elevated).
 8. ✅ 0.12.0 **Shared folder** — share_folder: a VM folder shared over SMB and mounted on the Mac (UTM's own Mac-folder sharing for QEMU can't be scripted: it's a sandboxed bookmark only UTM can make from its folder picker).
 9. ✅ 0.13.0 **Fast disposable copies** — clone_vm makes APFS clones by default (copy next to the original): instant, space only for changes, and independent of the original, so better than qcow2 linked clones. Cross-drive copies are full and checked against free space.
-10. 🟡 **Linux from cloud images** — Ubuntu Arm cloud image + cloud-init, ready in about a minute;
-    also the first live test of the Linux guest agent path.
+10. ✅ 0.14.0 **Linux from cloud images** — create_vm os ubuntu (24.04/22.04) or cloud_image: cached,
+    checksum-checked image + cloud-init seed; 56 s from nothing, download included. Linux guest path
+    tested live: run_command sh/none, input, exit codes, copies, sandbox.
 
 ## Later
 

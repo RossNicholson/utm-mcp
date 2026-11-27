@@ -229,6 +229,7 @@ extension UTM {
                     end try
                     close f
             """)
+        if path.hasPrefix("/") && !append { fixLinuxOwnership(of: path, in: vm) }
     }
 
     /// Copies a file from the Mac into the guest.
@@ -240,6 +241,7 @@ extension UTM {
             set f to open file vm at \(appleScriptLiteral(guestPath)) for writing
                     push f from POSIX file \(appleScriptLiteral(hostPath))
             """)
+        if guestPath.hasPrefix("/") { fixLinuxOwnership(of: guestPath, in: vm) }
     }
 
     /// Copies a file from the guest to the Mac.

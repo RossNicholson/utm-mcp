@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.13.0"
+let version = "0.14.0"
 let utm = UTM()
 
 /// --protect and --read-only, fixed for the life of the process so Claude can't change them.
@@ -307,19 +307,23 @@ let tools: [Tool] = [
             "name": .object(["type": "string", "description": "Name for the VM."]),
             "os": .object([
                 "type": "string",
-                "enum": .array(GuestOS.allCases.map { .string($0.rawValue) }),
-                "description": "windows11, linux or other.",
+                "enum": .array((["ubuntu"] + GuestOS.allCases.map(\.rawValue)).map { .string($0) }),
+                "description": "ubuntu (a ready-made Ubuntu cloud image, set up in about a minute), windows11, linux (install from an ISO) or other.",
             ]),
+            "release": .object(["type": "string", "enum": .array(CloudRelease.allCases.map { .string($0.rawValue) }), "description": "ubuntu: which LTS release. Defaults to 24.04."]),
+            "cloud_image": .object(["type": "string", "description": "Instead of os ubuntu: path on the Mac of another distribution's Arm64 cloud image (qcow2 or raw, with cloud-init), e.g. Debian's genericcloud image."]),
+            "ssh_key": .object(["type": "string", "description": "ubuntu/cloud_image: an OpenSSH public key to allow for the user. Defaults to the Mac's ~/.ssh/*.pub keys, if any."]),
+            "packages": .object(["type": "array", "items": .object(["type": "string"]), "description": "ubuntu/cloud_image: extra packages to install on first boot, e.g. [\"build-essential\", \"git\"]."]),
             "iso": .object(["type": "string", "description": "Path on the Mac of the installer ISO (~ is allowed). Optional; set it later with set_iso."]),
             "memory_mb": .object(["type": "integer", "minimum": 512, "description": "RAM in MiB. Defaults to 8192 for windows11, 4096 otherwise."]),
             "cpu_cores": .object(["type": "integer", "minimum": 1, "maximum": 64, "description": "CPU cores. Defaults to 4."]),
             "disk_gb": .object(["type": "integer", "minimum": 1, "description": "Disk size in GiB; the file only grows as it's used. Defaults to 128 for windows11, 64 otherwise."]),
             "architecture": .object(["type": "string", "description": "QEMU architecture. Defaults to aarch64 (native and fast on Apple silicon); x86_64 is emulated and slow."]),
             "folder": .object(["type": "string", "description": "Folder on the Mac to keep the VM in, e.g. an external drive. Omit to use UTM's own storage."]),
-            "start": .object(["type": "boolean", "description": "Start the VM straight away (and, for a Windows ISO, press the boot-from-CD key). Defaults to false."]),
+            "start": .object(["type": "boolean", "description": "Start the VM straight away (and, for a Windows ISO, press the boot-from-CD key). ubuntu/cloud_image: also waits until it's set up. Defaults to true for ubuntu/cloud_image, false otherwise."]),
             "unattended": .object(["type": "boolean", "description": "windows11 with an ISO: install hands-off. Defaults to true."]),
-            "username": .object(["type": "string", "description": "Hands-off Windows: the local administrator account. Defaults to dev."]),
-            "password": .object(["type": "string", "description": "Hands-off Windows: its password. Defaults to none (Windows then signs in by itself). It's stored in plain text on the setup ISO in the VM's folder."]),
+            "username": .object(["type": "string", "description": "Hands-off Windows and ubuntu/cloud_image: the account to make (an administrator, with sudo in Linux). Defaults to dev."]),
+            "password": .object(["type": "string", "description": "Hands-off Windows and ubuntu/cloud_image: its password. Defaults to none (the VM then signs in by itself on its screen; sudo needs no password in Linux either way). It's stored in plain text on the setup disk until that's removed after setup."]),
             "locale": .object(["type": "string", "description": "Hands-off Windows: regional format and keyboard as a language tag, e.g. en-GB. Defaults to the Mac's."]),
             "keyboard": .object(["type": "string", "description": "Hands-off Windows: keyboard, if different from locale: a language tag (en-US) or Windows input locale (0809:00000809)."]),
             "time_zone": .object(["type": "string", "description": "Hands-off Windows: Windows time zone name, e.g. GMT Standard Time. Defaults to the Mac's."]),
@@ -682,9 +686,11 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
             throw ScriptError("\(vm.name) is \(vm.status). wait_for_vm until \(vm.status == "stopping" ? "stopped" : "paused"), then start it.")
         default: break
         }
+        let seedRemoved = vm.status == "stopped" && ((try? utm.removeFinishedSeed(vm)) ?? false)
         let ejected = vm.status == "stopped" && ((try? utm.ejectFinishedSetup(vm)) ?? false)
         try utm.start(vm)
-        return text("\(vm.status == "paused" ? "Resumed" : "Started") \(vm.name).\(ejected ? " Its Windows install had finished, so the installer ISOs were taken out first: it boots straight from its disk now." : "")")
+        let tidied = seedRemoved ? " Its first-boot setup had finished, so its cloud-init seed disk was taken out first." : ejected ? " Its Windows install had finished, so the installer ISOs were taken out first: it boots straight from its disk now." : ""
+        return text("\(vm.status == "paused" ? "Resumed" : "Started") \(vm.name).\(tidied)")
 
     case "stop_vm":
         let vm = try requireVM(params.arguments)
@@ -925,6 +931,9 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
     case "create_vm":
         let name = try requireString(params.arguments, "name")
         let rawOS = try requireString(params.arguments, "os")
+        if rawOS == "ubuntu" || params.arguments?["cloud_image"]?.stringValue?.isEmpty == false {
+            return try createCloudVM(name: name, arguments: params.arguments)
+        }
         guard let os = GuestOS(rawValue: rawOS) else { throw ScriptError("Unknown os \"\(rawOS)\". Use windows11, linux or other.") }
         let iso = try optionalHostPath(params.arguments, "iso")
         let folder = try optionalHostPath(params.arguments, "folder")
@@ -1062,3 +1071,62 @@ if CommandLine.arguments.contains("--version") {
 
 try await server.start(transport: StdioTransport())
 await server.waitUntilCompleted()
+
+
+/// create_vm for os ubuntu or a cloud_image: make, start, wait for the agent and cloud-init.
+func createCloudVM(name: String, arguments: [String: Value]?) throws -> CallTool.Result {
+    let a = arguments
+    var image: String
+    var what: String
+    var downloadNote = ""
+    if let custom = try optionalHostPath(a, "cloud_image") {
+        image = custom
+        what = (custom as NSString).lastPathComponent
+    } else {
+        let raw = a?["release"]?.stringValue ?? CloudRelease.ubuntu2404.rawValue
+        guard let release = CloudRelease(rawValue: raw) else {
+            throw ScriptError("Unknown Ubuntu release \"\(raw)\". Use \(CloudRelease.allCases.map(\.rawValue).joined(separator: " or ")).")
+        }
+        let got = try utm.cloudImage(release)
+        image = got.path
+        what = release.title
+        downloadNote = got.downloaded ? " (downloaded and checked against Ubuntu's checksums, cached in \(UTM.cacheFolder))" : ""
+    }
+    let password = a?["password"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+    var keys = CloudSetup.macSSHKeys()
+    if let key = a?["ssh_key"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+        guard key.hasPrefix("ssh-") || key.hasPrefix("ecdsa-") || key.hasPrefix("sk-") else {
+            throw ScriptError("ssh_key should be an OpenSSH public key (the line in a .pub file, starting ssh-ed25519, ssh-rsa or ecdsa-...).")
+        }
+        keys = [key]
+    }
+    let packages = a?["packages"]?.arrayValue?.compactMap(\.stringValue) ?? []
+    let setup = CloudSetup(username: a?["username"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? "dev",
+                           password: password, sshKeys: keys, hostname: CloudSetup.hostname(for: name), packages: packages)
+    let started = Date()
+    var vm = try utm.createCloudVM(name: name, image: image, setup: setup,
+                                   memoryMiB: a?["memory_mb"]?.intValue ?? 4096, cpuCores: a?["cpu_cores"]?.intValue ?? 4,
+                                   diskGiB: a?["disk_gb"]?.intValue ?? 32, folder: try optionalHostPath(a, "folder"))
+    let path = (try? utm.bundlePath(of: vm)) ?? "UTM's storage"
+    var lines = ["Created \(vm.name) (\(vm.id)) at \(path) from \(what)\(downloadNote): user \(setup.username) (sudo without a password\(password == nil ? "; no password, signed in on the VM's screen" : "")), hostname \(setup.hostname)\(keys.isEmpty ? "" : ", \(keys.count) SSH key\(keys.count == 1 ? "" : "s")")\(packages.isEmpty ? "" : ", plus \(packages.joined(separator: ", "))")."]
+    guard a?["start"]?.boolValue ?? true else {
+        lines.append("Start it with start_vm, then wait_for_vm until agent: cloud-init sets it up on first boot.")
+        return text(lines.joined(separator: " "))
+    }
+    try utm.start(vm)
+    let ready = try utm.waitFor(vm, until: .agent, timeout: 600)
+    guard ready.reached else {
+        lines.append("It's started, but its guest agent hadn't answered after \(ready.seconds)s. Look with screenshot_vm; wait_for_vm until agent to keep waiting.")
+        return text(lines.joined(separator: " "))
+    }
+    vm = try utm.find(vm.id)
+    let status = (try? utm.waitForCloudInit(vm, timeout: packages.isEmpty ? 300 : 1200)) ?? "unknown"
+    let ip = (try? utm.ipAddresses(of: vm).first { $0.contains(".") && !$0.hasPrefix("169.254.") }) ?? nil
+    let seconds = Int(Date().timeIntervalSince(started).rounded())
+    if status.contains("done") {
+        lines.append("It's running and set up after \(seconds)s: run_command (shell sh) and the file tools work\(ip.map { "; its IP is \($0)" } ?? "")\(keys.isEmpty || ip == nil ? "" : " (ssh \(setup.username)@\(ip!))").")
+    } else {
+        lines.append("It's running and its guest agent answers (after \(seconds)s), but cloud-init says \"\(status)\": check /var/log/cloud-init-output.log with read_guest_file.")
+    }
+    return text(lines.joined(separator: " "))
+}

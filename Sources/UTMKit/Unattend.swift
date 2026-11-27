@@ -410,7 +410,10 @@ extension UTM {
     func markSetupFinished(_ vm: VirtualMachine) {
         guard let bundle = try? bundlePath(of: vm) else { return }
         let folder = URL(fileURLWithPath: bundle)
-        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.setupISOName).path) else { return }
+        let hasSetupISO = FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.setupISOName).path)
+        let hasSeed = ((try? FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("Data").path)) ?? [])
+            .contains { $0.hasPrefix(Self.seedName) }
+        guard hasSetupISO || hasSeed else { return }
         FileManager.default.createFile(atPath: folder.appendingPathComponent(Self.setupDoneName).path, contents: nil)
     }
 
