@@ -36,7 +36,7 @@ public struct Policy: Equatable, Sendable {
     /// Also allowed on a protected VM: they read it, or add something without changing what's
     /// there. (copy_from_guest writes on the Mac, so it isn't a looking tool, but it leaves the
     /// VM as it was.)
-    public static let protectedAlsoAllows: Set<String> = ["copy_from_guest", "start_vm", "create_snapshot", "clone_vm"]
+    public static let protectedAlsoAllows: Set<String> = ["copy_from_guest", "collect_diagnostics", "start_vm", "create_snapshot", "clone_vm"]
 
     public static let usage = """
         utm-mcp: an MCP server (stdio) that drives UTM virtual machines.

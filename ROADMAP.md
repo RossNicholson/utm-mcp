@@ -49,14 +49,14 @@ E. ✅ 0.19.0 **Folders** — copy_to_guest/copy_from_guest/end_sandbox collect 
 F. ✅ 0.20.0 **Pointer and typing** — scaled screenshots (click in screenshot pixels); scroll, drag
    and move in Windows; type via the guest clipboard (any keyboard layout).
 G. ✅ 0.21.0 **Click by name** — Windows UI Automation: find and click controls by name.
-H. 🟡 **More images and diagnostics** — Debian and Fedora cloud images; collect_diagnostics
+H. ✅ 0.22.0 **More images and diagnostics** — Debian and Fedora cloud images; collect_diagnostics
    (crash dumps, event log, dxdiag / journal).
 I. 🟡 **Launch housekeeping** — LICENSE, README (install, limits, ISO link), public-ready
    developer notes, CI, CHANGELOG, tests for all of the above.
 
 ## Later
 
-- Crash evidence (dumps, WER, event log), graphics check (dxdiag summary), performance numbers.
+- Performance numbers (frame rate, CPU and GPU load while an app runs).
 - Click by name with Windows UI Automation; zoom/crop screenshots; screen recording; visual diff;
   paste via the guest clipboard.
 - Simple guest tools: processes, services, registry, files; copy whole folders; winget/apt installs;

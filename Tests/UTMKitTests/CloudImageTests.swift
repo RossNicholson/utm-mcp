@@ -53,3 +53,32 @@ import Testing
     let label = String(decoding: data[(16 * 2048 + 40)..<(16 * 2048 + 72)], as: UTF8.self).trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\u{0}")))
     #expect(label.lowercased() == "cidata")
 }
+
+@Test func checksumsInEveryFormat() {
+    let debian = "3942cc527cb142f1cd8f5382b6411e9fe5e8f06b8f33cc2800faef9dff658fbdec4f0ac395a4eae02e8e1706f9dd71224ebbee8d5c5f763773d39e75a1321d81  debian-13-genericcloud-arm64.qcow2"
+    #expect(UTM.checksum(for: "debian-13-genericcloud-arm64.qcow2", in: debian)?.count == 128)
+    let fedora = """
+        -----BEGIN PGP SIGNED MESSAGE-----
+        # Fedora-Cloud-Base-Generic-45-1.4.aarch64.qcow2: 596705280 bytes
+        SHA256 (Fedora-Cloud-Base-Generic-45-1.4.aarch64.qcow2) = 1632acc8bc14d45b6c9596a0acc71b070d3748d1abdcf1a519be5c983bb0286c
+        """
+    #expect(UTM.checksum(for: "Fedora-Cloud-Base-Generic-45-1.4.aarch64.qcow2", in: fedora) == "1632acc8bc14d45b6c9596a0acc71b070d3748d1abdcf1a519be5c983bb0286c")
+    #expect(UTM.checksum(for: "Fedora-Cloud-Base-Generic-45-1.4.aarch64", in: fedora) == nil)
+}
+
+@Test func eachDistributionGetsItsOwnSetup() {
+    let fedora = CloudSetup(hostname: "f", distro: .fedora).userData()
+    #expect(fedora.contains("groups: [wheel, adm]") && fedora.contains("package_update: true"))
+    #expect(fedora.contains("chcon -t bin_t /usr/bin/qemu-ga") && fedora.contains("FILTER_RPC_ARGS"))
+    let debian = CloudSetup(hostname: "d", distro: .debian).userData()
+    #expect(debian.contains("groups: [sudo, adm]") && debian.contains("package_update: true") && !debian.contains("setsebool"))
+    #expect(CloudSetup(hostname: "u").userData().contains("package_update: false"))
+}
+
+@Test func knownSourcesForUbuntuAndDebian() throws {
+    let utm = UTM(runner: FakeRunner())
+    let debian = try utm.cloudSource(.debian, release: nil)
+    #expect(debian.imageURL == "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-arm64.qcow2" && debian.shaBits == 512)
+    #expect(try utm.cloudSource(.ubuntu, release: "22.04").imageName == "jammy-server-cloudimg-arm64.img")
+    #expect(throws: ScriptError.self) { try utm.cloudSource(.debian, release: "11") }
+}

@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.21.0"
+let version = "0.22.0"
 let utm = UTM()
 
 if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {
@@ -383,28 +383,28 @@ let tools: [Tool] = [
     Tool(
         name: "create_vm",
         title: "Create VM",
-        description: "Create a new QEMU VM in UTM. os ubuntu: a ready-made Ubuntu cloud image, set up and running in about a minute (account, SSH keys, packages, guest agent). os windows11: set up like UTM's Windows wizard (TPM, UEFI, NVMe, 3D-capable display); with a Windows ISO it installs hands-off by default (account, language, keyboard, time zone, guest tools) and with start true it boots the installer: then wait_for_vm until agent, wait_seconds 1800 (15-30 minutes). os linux_iso: VirtIO disk and display, to install from any Linux ISO by hand. other: a plain VM. cloud_image instead of os: any other Arm64 cloud image with cloud-init.",
+        description: "Create a new QEMU VM in UTM. os ubuntu, debian or fedora: the distribution's official Arm64 cloud image (checked against its published checksums), set up and running in a minute or two (account, SSH keys, packages, guest agent). os windows11: set up like UTM's Windows wizard (TPM, UEFI, NVMe, 3D-capable display); with a Windows ISO it installs hands-off by default (account, language, keyboard, time zone, guest tools) and with start true it boots the installer: then wait_for_vm until agent, wait_seconds 1800 (15-30 minutes). os linux_iso: VirtIO disk and display, to install from any Linux ISO by hand. other: a plain VM. cloud_image instead of os: any other Arm64 cloud image with cloud-init.",
         inputSchema: schema([
             "name": .object(["type": "string", "description": "Name for the VM."]),
             "os": .object([
                 "type": "string",
-                "enum": .array(["ubuntu", "windows11", "linux_iso", "other"].map { .string($0) }),
+                "enum": .array(["ubuntu", "debian", "fedora", "windows11", "linux_iso", "other"].map { .string($0) }),
                 "description": "What goes in it (see above). Not needed with cloud_image.",
             ]),
-            "release": .object(["type": "string", "enum": .array(CloudRelease.allCases.map { .string($0.rawValue) }), "description": "ubuntu: which LTS release. Defaults to 24.04."]),
+            "release": .object(["type": "string", "description": "Which release: ubuntu 24.04 (default) or 22.04; debian 13 (default) or 12; fedora a number like 45 (default: the newest)."]),
             "cloud_image": .object(["type": "string", "description": "Instead of os ubuntu: path on the Mac of another distribution's Arm64 cloud image (qcow2 or raw, with cloud-init), e.g. Debian's genericcloud image."]),
-            "ssh_key": .object(["type": "string", "description": "ubuntu/cloud_image: an OpenSSH public key to allow for the user. Defaults to the Mac's ~/.ssh/*.pub keys, if any."]),
-            "packages": .object(["type": "array", "items": .object(["type": "string"]), "description": "ubuntu/cloud_image: extra packages to install on first boot, e.g. [\"build-essential\", \"git\"]."]),
+            "ssh_key": .object(["type": "string", "description": "ubuntu/debian/fedora/cloud_image: an OpenSSH public key to allow for the user. Defaults to the Mac's ~/.ssh/*.pub keys, if any."]),
+            "packages": .object(["type": "array", "items": .object(["type": "string"]), "description": "ubuntu/debian/fedora/cloud_image: extra packages to install on first boot, e.g. [\"build-essential\", \"git\"]."]),
             "iso": .object(["type": "string", "description": "Path on the Mac of the installer ISO (~ is allowed). Optional; set it later with set_iso."]),
             "memory_mb": .object(["type": "integer", "minimum": 512, "description": "RAM in MiB. Defaults to 8192 for windows11, 4096 otherwise."]),
             "cpu_cores": .object(["type": "integer", "minimum": 1, "maximum": 64, "description": "CPU cores. Defaults to 4."]),
             "disk_gb": .object(["type": "integer", "minimum": 1, "description": "Disk size in GiB; the file only grows as it's used. Defaults to 128 for windows11, 64 otherwise."]),
             "architecture": .object(["type": "string", "enum": .array(["aarch64", "x86_64"].map { .string($0) }), "description": "QEMU architecture. Defaults to aarch64 (native and fast on Apple silicon); x86_64 is emulated and slow."]),
             "folder": .object(["type": "string", "description": "Folder on the Mac to keep the VM in, e.g. an external drive. Omit to use UTM's own storage."]),
-            "start": .object(["type": "boolean", "description": "Start the VM straight away (and, for a Windows ISO, press the boot-from-CD key). ubuntu/cloud_image: also waits until it's set up. Defaults to true for ubuntu/cloud_image, false otherwise."]),
+            "start": .object(["type": "boolean", "description": "Start the VM straight away (and, for a Windows ISO, press the boot-from-CD key). ubuntu/debian/fedora/cloud_image: also waits until it's set up. Defaults to true for ubuntu/debian/fedora/cloud_image, false otherwise."]),
             "unattended": .object(["type": "boolean", "description": "windows11 with an ISO: install hands-off. Defaults to true."]),
-            "username": .object(["type": "string", "description": "Hands-off Windows and ubuntu/cloud_image: the account to make (an administrator, with sudo in Linux). Defaults to dev."]),
-            "password": .object(["type": "string", "description": "Hands-off Windows and ubuntu/cloud_image: its password. Defaults to none (the VM then signs in by itself on its screen; sudo needs no password in Linux either way). It's stored in plain text on the setup disk until that's removed after setup."]),
+            "username": .object(["type": "string", "description": "Hands-off Windows and ubuntu/debian/fedora/cloud_image: the account to make (an administrator, with sudo in Linux). Defaults to dev."]),
+            "password": .object(["type": "string", "description": "Hands-off Windows and ubuntu/debian/fedora/cloud_image: its password. Defaults to none (the VM then signs in by itself on its screen; sudo needs no password in Linux either way). It's stored in plain text on the setup disk until that's removed after setup."]),
             "locale": .object(["type": "string", "description": "Hands-off Windows: regional format and keyboard as a language tag, e.g. en-GB. Defaults to the Mac's."]),
             "keyboard": .object(["type": "string", "description": "Hands-off Windows: keyboard, if different from locale: a language tag (en-US) or Windows input locale (0809:00000809)."]),
             "time_zone": .object(["type": "string", "description": "Hands-off Windows: Windows time zone name, e.g. GMT Standard Time. Defaults to the Mac's."]),
@@ -502,6 +502,20 @@ let tools: [Tool] = [
         ], required: ["vm"]),
         annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false)
     ),
+    Tool(
+        name: "collect_diagnostics",
+        title: "Collect diagnostics",
+        description: "Gather what went wrong in a guest into a folder on the Mac, with a short summary: after a crash, a failed install, or a game or app misbehaving. Windows: system info, Application and System event log errors and warnings, app crashes and hangs (which program, module and exception), blue screens, Windows Error Reporting reports, crash dumps (minidumps, per-app CrashDumps, MEMORY.DMP under 1 GB) and dxdiag (graphics driver and DirectX). Linux: journal warnings and this boot's journal, kernel log, failed services, core dumps and crash files, cloud-init's log. Only from the last hours (24 by default). Takes from a few seconds to a couple of minutes (dxdiag is slow).",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "hours": .object(["type": "integer", "minimum": 1, "maximum": 720, "description": "How far back to look. Defaults to 24."]),
+            "dumps": .object(["type": "boolean", "description": "Copy crash dumps (can be large). Defaults to true."]),
+            "dxdiag": .object(["type": "boolean", "description": "Windows: include dxdiag's report (adds about 20-60 s). Defaults to true."]),
+            "to": .object(["type": "string", "description": "Mac folder to put it in. Defaults to ~/Downloads/utm-mcp (or the first --host-dir)."]),
+        ], required: ["vm"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
+    ),
+
     Tool(
         name: "share_folder",
         title: "Share folder",
@@ -754,6 +768,22 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         case .running(let pid):
             return text("Still installing in \(vm.name) (pid \(pid)). check_command with that pid waits for it and gives the full install report.")
         }
+
+    case "collect_diagnostics":
+        let vm = try requireVM(params.arguments)
+        let a = params.arguments
+        let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).dateTimeSeparator(.space).timeSeparator(.omitted))
+        let name = "\(vm.name) diagnostics \(stamp)"
+        let target: String
+        if let folder = try optionalHostPath(a, "to", writing: true) {
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            target = UTM.freePath(for: name, in: folder)
+        } else {
+            target = try defaultOutputFolder(name)
+        }
+        let found = try utm.collectDiagnostics(vm, hours: try intArgument(a, "hours", in: 1...720) ?? 24,
+                                               dumps: a?["dumps"]?.boolValue ?? true, dxdiag: a?["dxdiag"]?.boolValue ?? true, to: target)
+        return text("Diagnostics from \(vm.name) are in \(found.folder) (\(found.files) files, \(byteCount(found.bytes))); summary.txt has this summary, the other files the detail:\n" + found.summary.map { "- " + $0 }.joined(separator: "\n"))
 
     case "share_folder":
         let vm = try requireVM(params.arguments)
@@ -1190,12 +1220,17 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
     case "create_vm":
         let name = try requireString(params.arguments, "name")
         let rawOS = params.arguments?["os"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
-        if rawOS == "ubuntu" || params.arguments?["cloud_image"]?.stringValue?.isEmpty == false {
-            return try createCloudVM(name: name, arguments: params.arguments)
+        if let distro = rawOS.flatMap(CloudDistro.init(rawValue:)) {
+            return try createCloudVM(name: name, distro: distro, arguments: params.arguments)
         }
-        guard let rawOS else { throw ScriptError("Say what goes in the VM: os ubuntu, windows11, linux_iso or other (or a cloud_image).") }
+        if params.arguments?["cloud_image"]?.stringValue?.isEmpty == false {
+            // A distribution's own image: Debian-like unless it says otherwise in its name.
+            let file = params.arguments?["cloud_image"]?.stringValue?.lowercased() ?? ""
+            return try createCloudVM(name: name, distro: file.contains("fedora") ? .fedora : file.contains("debian") ? .debian : .ubuntu, arguments: params.arguments)
+        }
+        guard let rawOS else { throw ScriptError("Say what goes in the VM: os ubuntu, debian, fedora, windows11, linux_iso or other (or a cloud_image).") }
         guard let os = GuestOS(rawValue: rawOS == "linux_iso" ? "linux" : rawOS) else {
-            throw ScriptError("Unknown os \"\(rawOS)\". Use ubuntu, windows11, linux_iso or other.")
+            throw ScriptError("Unknown os \"\(rawOS)\". Use ubuntu, debian, fedora, windows11, linux_iso or other.")
         }
         if let arch = params.arguments?["architecture"]?.stringValue, !["aarch64", "x86_64"].contains(arch) {
             throw ScriptError("Unknown architecture \"\(arch)\". Use aarch64 (fast on Apple silicon) or x86_64 (emulated, slow).")
@@ -1373,7 +1408,7 @@ await server.waitUntilCompleted()
 
 
 /// create_vm for os ubuntu or a cloud_image: make, start, wait for the agent and cloud-init.
-func createCloudVM(name: String, arguments: [String: Value]?) throws -> CallTool.Result {
+func createCloudVM(name: String, distro: CloudDistro, arguments: [String: Value]?) throws -> CallTool.Result {
     let a = arguments
     var image: String
     var what: String
@@ -1382,14 +1417,11 @@ func createCloudVM(name: String, arguments: [String: Value]?) throws -> CallTool
         image = custom
         what = (custom as NSString).lastPathComponent
     } else {
-        let raw = a?["release"]?.stringValue ?? CloudRelease.ubuntu2404.rawValue
-        guard let release = CloudRelease(rawValue: raw) else {
-            throw ScriptError("Unknown Ubuntu release \"\(raw)\". Use \(CloudRelease.allCases.map(\.rawValue).joined(separator: " or ")).")
-        }
-        let got = try utm.cloudImage(release)
+        let source = try utm.cloudSource(distro, release: a?["release"]?.stringValue)
+        let got = try utm.cloudImage(source)
         image = got.path
-        what = release.title
-        downloadNote = got.downloaded ? " (downloaded and checked against Ubuntu's checksums, cached in \(UTM.cacheFolder))" : ""
+        what = source.title
+        downloadNote = got.downloaded ? " (downloaded and checked against \(distro.title)'s checksums, cached in \(UTM.cacheFolder))" : ""
     }
     let password = a?["password"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
     var keys = CloudSetup.macSSHKeys()
@@ -1401,7 +1433,7 @@ func createCloudVM(name: String, arguments: [String: Value]?) throws -> CallTool
     }
     let packages = a?["packages"]?.arrayValue?.compactMap(\.stringValue) ?? []
     let setup = CloudSetup(username: a?["username"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? "dev",
-                           password: password, sshKeys: keys, hostname: CloudSetup.hostname(for: name), packages: packages)
+                           password: password, sshKeys: keys, hostname: CloudSetup.hostname(for: name), packages: packages, distro: distro)
     let started = Date()
     var vm = try utm.createCloudVM(name: name, image: image, setup: setup,
                                    memoryMiB: try intArgument(a, "memory_mb", in: memoryRange) ?? 4096, cpuCores: try intArgument(a, "cpu_cores", in: coreRange) ?? 4,
