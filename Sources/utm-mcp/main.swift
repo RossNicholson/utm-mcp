@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.7.2"
+let version = "0.8.0"
 let utm = UTM()
 
 /// --protect and --read-only, fixed for the life of the process so Claude can't change them.
@@ -86,6 +86,29 @@ let tools: [Tool] = [
         annotations: .init(readOnlyHint: true, openWorldHint: false)
     ),
     Tool(
+        name: "find_text",
+        title: "Find text on screen",
+        description: "Read the text on a running VM's screen (with the Mac's own text recognition, offline) and say where it is, in the pixel coordinates click takes. With text, returns each place it appears (case and accents ignored) with its box and centre; without, every line of text on screen. Cheaper than a screenshot when you only need to know what it says or where a button is. Tiny or stylised text can be misread: take a screenshot_vm when it matters.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "text": .object(["type": "string", "description": "Words to look for. Leave out to list all text on screen."]),
+            "wake": .object(["type": "boolean", "description": "Tap Ctrl first to wake an idle display. Defaults to true."]),
+        ], required: ["vm"]),
+        annotations: .init(readOnlyHint: true, openWorldHint: false)
+    ),
+    Tool(
+        name: "wait_for_text",
+        title: "Wait for text on screen",
+        description: "Wait until words appear on a VM's screen, e.g. an installer's 'Finish' or 'Completed', or with gone true until they disappear (a 'Please wait'). Looks every 2 seconds. Returns where the text is when it appears, so click can follow straight away.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "text": .object(["type": "string", "description": "Words to wait for. Case and accents don't matter."]),
+            "gone": .object(["type": "boolean", "description": "Wait until the text is no longer on screen instead. Defaults to false."]),
+            "timeout_seconds": .object(["type": "integer", "minimum": 1, "maximum": 1800, "description": "Longest to wait. Defaults to 300."]),
+        ], required: ["vm", "text"]),
+        annotations: .init(readOnlyHint: true, openWorldHint: false)
+    ),
+    Tool(
         name: "list_snapshots",
         title: "List snapshots",
         description: "List a VM's snapshots, oldest first: id, name, when it was created and last changed, size, whether it holds the running state (restoring resumes the machine) or only the disks (restoring boots it), whether its data is missing, and the snapshot it was based on.",
@@ -166,9 +189,11 @@ let tools: [Tool] = [
     Tool(
         name: "click",
         title: "Click",
-        description: "Click the mouse at a point on the VM's screen, in the pixel coordinates of screenshot_vm's image (its size is given with each screenshot). count 2 double-clicks.",
+        description: "Click the mouse on the VM's screen: at x and y, in the pixel coordinates of screenshot_vm's image (its size is given with each screenshot), or on text, which finds the words on screen (like find_text) and clicks their middle. If the text appears more than once, the matches are listed for you to pick one with match (whole-line matches, like a button's label, are picked by themselves). count 2 double-clicks.",
         inputSchema: schema([
             "vm": vmArgument(),
+            "text": .object(["type": "string", "description": "Words on screen to click, e.g. a button's label, instead of x and y. Case and accents don't matter."]),
+            "match": .object(["type": "integer", "minimum": 1, "description": "With text: which match to click, 1 = first (top to bottom, left to right)."]),
             "x": .object(["type": "integer", "minimum": 0, "description": "Pixels from the left of the screenshot."]),
             "y": .object(["type": "integer", "minimum": 0, "description": "Pixels from the top of the screenshot."]),
             "button": .object([
@@ -177,7 +202,7 @@ let tools: [Tool] = [
                 "description": "left (default), right or middle.",
             ]),
             "count": .object(["type": "integer", "minimum": 1, "maximum": 3, "description": "1 (default), 2 for a double-click, 3 for a triple-click."]),
-        ], required: ["vm", "x", "y"]),
+        ], required: ["vm"]),
         annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
     ),
     Tool(
@@ -364,10 +389,14 @@ func text(_ message: String, isError: Bool = false) -> CallTool.Result {
 }
 
 func json<T: Encodable>(_ value: T) throws -> CallTool.Result {
+    text(try jsonText(value))
+}
+
+func jsonText<T: Encodable>(_ value: T) throws -> String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
     encoder.dateEncodingStrategy = .iso8601
-    return text(String(decoding: try encoder.encode(value), as: UTF8.self))
+    return String(decoding: try encoder.encode(value), as: UTF8.self)
 }
 
 func requireString(_ arguments: [String: Value]?, _ key: String) throws -> String {
@@ -397,6 +426,27 @@ func hostPath(_ arguments: [String: Value]?, _ key: String) throws -> String {
 func optionalHostPath(_ arguments: [String: Value]?, _ key: String) throws -> String? {
     guard let raw = arguments?[key]?.stringValue, !raw.isEmpty else { return nil }
     return try hostPath(arguments, key)
+}
+
+/// The on-screen text to click: the only match, the only whole-line match, or the one asked for.
+func pickText(_ wanted: String, match: Int?, on vm: VirtualMachine) throws -> TextOnScreen {
+    let found = try utm.findText(wanted, on: vm)
+    guard !found.isEmpty else {
+        let lines = (try? utm.findText(nil, on: vm, wake: false)) ?? []
+        let seen = lines.prefix(40).map(\.text).joined(separator: " | ")
+        throw ScriptError("\"\(wanted)\" isn't on \(vm.name)'s screen. Text recognition sees: \(seen.isEmpty ? "nothing" : seen)")
+    }
+    if let match {
+        guard match >= 1 && match <= found.count else {
+            throw ScriptError("match \(match) is out of range: \"\(wanted)\" appears \(found.count) time\(found.count == 1 ? "" : "s").")
+        }
+        return found[match - 1]
+    }
+    if found.count == 1 { return found[0] }
+    let whole = found.filter { $0.isWholeLine(wanted) }
+    if whole.count == 1 { return whole[0] }
+    let list = found.enumerated().map { "\($0.offset + 1): \"\($0.element.line)\" at (\($0.element.centerX), \($0.element.centerY))" }
+    throw ScriptError("\"\(wanted)\" appears \(found.count) times on \(vm.name)'s screen; say which with match:\n" + list.joined(separator: "\n"))
 }
 
 func describe(_ result: GuestCommandResult) -> String {
@@ -561,12 +611,44 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 
     case "click":
         let vm = try requireVM(params.arguments)
-        let x = try requireInt(params.arguments, "x"), y = try requireInt(params.arguments, "y")
+        var x: Int, y: Int
+        var target = ""
+        if let wanted = params.arguments?["text"]?.stringValue, !wanted.isEmpty {
+            let spot = try pickText(wanted, match: params.arguments?["match"]?.intValue, on: vm)
+            (x, y) = (spot.centerX, spot.centerY)
+            target = " on \"\(spot.text)\""
+        } else {
+            guard params.arguments?["x"] != nil || params.arguments?["y"] != nil else {
+                throw ScriptError("Give either x and y, or text to click on.")
+            }
+            x = try requireInt(params.arguments, "x"); y = try requireInt(params.arguments, "y")
+        }
         let raw = params.arguments?["button"]?.stringValue ?? "left"
         guard let button = MouseButton(rawValue: raw) else { throw ScriptError("Unknown button \"\(raw)\". Use left, right or middle.") }
         let count = params.arguments?["count"]?.intValue ?? 1
         try utm.click(vm, x: x, y: y, button: button, count: count)
-        return text("\(count == 2 ? "Double-clicked" : count == 3 ? "Triple-clicked" : "Clicked") \(button.rawValue) at (\(x), \(y)) in \(vm.name).")
+        return text("\(count == 2 ? "Double-clicked" : count == 3 ? "Triple-clicked" : "Clicked") \(button.rawValue)\(target) at (\(x), \(y)) in \(vm.name).")
+
+    case "find_text":
+        let vm = try requireVM(params.arguments)
+        let wanted = params.arguments?["text"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        let found = try utm.findText(wanted, on: vm, wake: params.arguments?["wake"]?.boolValue ?? true)
+        if found.isEmpty {
+            return text(wanted.map { "\"\($0)\" isn't on \(vm.name)'s screen (as far as text recognition can tell). find_text without text lists what is." }
+                ?? "No text recognised on \(vm.name)'s screen. It may be blank or asleep: take a screenshot_vm.")
+        }
+        return text("\(found.count) \(wanted == nil ? "lines of text" : "match\(found.count == 1 ? "" : "es")") on \(vm.name)'s screen (pixels, top left 0,0; click the centre):\n" + (try jsonText(found)))
+
+    case "wait_for_text":
+        let vm = try requireVM(params.arguments)
+        let wanted = try requireString(params.arguments, "text")
+        let gone = params.arguments?["gone"]?.boolValue ?? false
+        let timeout = Double(max(1, min(1800, params.arguments?["timeout_seconds"]?.intValue ?? 300)))
+        guard let result = try utm.waitForText(wanted, gone: gone, on: vm, timeout: timeout) else {
+            return text("Gave up after \(Int(timeout))s: \"\(wanted)\" is \(gone ? "still" : "not") on \(vm.name)'s screen. Take a screenshot_vm to see what it shows.", isError: true)
+        }
+        if gone { return text("\"\(wanted)\" has gone from \(vm.name)'s screen (after \(result.seconds)s).") }
+        return text("\"\(wanted)\" is on \(vm.name)'s screen (after \(result.seconds)s):\n" + (try jsonText(result.matches)))
 
     case "run_command":
         let vm = try requireVM(params.arguments)

@@ -278,6 +278,7 @@ extension UTM {
     /// visible, using a one-off scheduled task (the guest agent itself runs as SYSTEM in session 0).
     static func launchScript(program: String, arguments: String?, workingDirectory: String?, elevated: Bool) -> String {
         func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "''") + "'" }
+        let isExplorer = ["explorer", "explorer.exe"].contains(program.lowercased().split(separator: "\\").last.map(String.init) ?? "")
         var action = "New-ScheduledTaskAction -Execute \(quoted(program))"
         if let arguments, !arguments.isEmpty { action += " -Argument \(quoted(arguments))" }
         if let workingDirectory, !workingDirectory.isEmpty { action += " -WorkingDirectory \(quoted(workingDirectory))" }
@@ -291,16 +292,27 @@ extension UTM {
             Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings | Out-Null
             try {
                 Start-ScheduledTask -TaskName $name
-                $deadline = (Get-Date).AddSeconds(10)
-                do { Start-Sleep -Milliseconds 300; $info = Get-ScheduledTaskInfo -TaskName $name } while ($info.LastTaskResult -eq 267011 -and (Get-Date) -lt $deadline)
-                $state = (Get-ScheduledTask -TaskName $name).State
+                # Watch for 3 seconds (up to 10 if it hasn't begun): something that exits in that
+                # time is reported with its exit code, something still running has started.
+                $settle = (Get-Date).AddSeconds(3); $deadline = (Get-Date).AddSeconds(10)
+                do {
+                    Start-Sleep -Milliseconds 300
+                    $info = Get-ScheduledTaskInfo -TaskName $name
+                    $state = (Get-ScheduledTask -TaskName $name).State
+                    $finished = $state -ne 'Running' -and $info.LastTaskResult -ne 267011 -and $info.LastTaskResult -ne 267009
+                } while (-not $finished -and ((Get-Date) -lt $settle -or ($info.LastTaskResult -eq 267011 -and (Get-Date) -lt $deadline)))
                 $result = $info.LastTaskResult
             } finally {
                 Unregister-ScheduledTask -TaskName $name -Confirm:$false
             }
-            if ($state -eq 'Running' -or $result -eq 267009) { "Started in $user's session." }
-            elseif ($result -eq 0) { "Ran in $user's session and has already finished (exit code 0)." }
-            else { [Console]::Error.WriteLine("It didn't start in $user's session: task result 0x{0:X}." -f $result); exit 1 }
+            if (-not $finished) { "Started in $user's session." }
+            elseif ($result -eq 0) { "Ran in $user's session and exited with code 0 within 3 seconds. Some programs (notepad.exe on Windows 11, Store apps) hand over to an app that stays open, so its window may well be there: screenshot_vm or find_text shows it." }
+            elseif (\(isExplorer ? "$true" : "$false") -and $result -eq 1) { "Opened in $user's session (explorer.exe hands documents, folders and ms-settings:/URLs to the desktop that's already running, then exits with 1)." }
+            elseif ($result -lt 2147483648) { [Console]::Error.WriteLine("It started in $user's session but exited straight away with code $result."); exit 1 }
+            else {
+                $why = switch ($result) { 2147942402 { ': file not found (give the full path, or a name on the PATH)' } 2147942405 { ': access denied (try elevated)' } default { '' } }
+                [Console]::Error.WriteLine(("It didn't start in $user's session: task result 0x{0:X}" -f $result) + $why + '.'); exit 1
+            }
             """
     }
 

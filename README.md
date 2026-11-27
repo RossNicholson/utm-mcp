@@ -62,6 +62,8 @@ Any app that speaks MCP over stdio can use it the same way: Claude Desktop, Curs
 | `wait_for_vm` | Waits until a VM is `started`, `stopped` or `paused`, its guest agent answers (`agent`, with its IP addresses), or someone is signed in to Windows (`signed_in`). |
 | `suspend_vm` | Pauses a VM in memory. `start_vm` resumes it. |
 | `screenshot_vm` | Returns a PNG of the VM's screen, so Claude can see what's on it. QEMU VMs don't need their window open. It taps Ctrl first, because when a guest turns its display off for being idle, UTM keeps returning the last picture from before. |
+| `find_text` | Reads the text on the VM's screen with the Mac's own text recognition (Vision, offline) and says where it is, in the pixels `click` uses. Finds one phrase, or lists everything. |
+| `wait_for_text` | Waits until words appear on screen (an installer's "Finish"), or with `gone` until they disappear. |
 | `list_snapshots` | A VM's snapshots, oldest first, with when each was taken, its size, and whether it holds the running machine or just the disks. |
 | `create_snapshot` | Saves the VM's current state under a name, e.g. *"Before installing Visual Studio"*. |
 | `restore_snapshot` | Rolls the VM back to a snapshot. Anything since that isn't in another snapshot is lost, so it's marked destructive. |
@@ -70,7 +72,7 @@ Any app that speaks MCP over stdio can use it the same way: Claude Desktop, Curs
 | `delete_snapshot` | Deletes a snapshot and its data. Destructive. |
 | `type_text` | Types text into whatever has focus in the VM. Set `layout` to the guest's keyboard (`us` or `gb`) and every symbol comes out right, whatever your Mac's own layout is. |
 | `press_keys` | Presses keys and combinations in order: `win+r`, `ctrl+shift+esc`, `alt+f4`, `f5`, `down`, `enter`… |
-| `click` | Clicks (or double-clicks, or right-clicks) at a point, in the pixels of `screenshot_vm`'s image. |
+| `click` | Clicks (or double-clicks, or right-clicks) at a point, in the pixels of `screenshot_vm`'s image, or on text: `"text": "Install"` finds the words on screen and clicks them. If they appear more than once it lists them so Claude can pick one. |
 | `run_command` | Runs a command inside the VM with PowerShell, cmd, `sh` or directly, and returns the exit code and output. Long jobs hand back a pid for `check_command`. |
 | `check_command` | Gets the result of a command that was still running. |
 | `read_guest_file` / `write_guest_file` | Reads or writes a text file inside the VM (UTF-8). |

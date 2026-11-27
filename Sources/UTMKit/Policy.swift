@@ -18,7 +18,7 @@ public struct Policy: Equatable, Sendable {
     /// Tools that only look: they change nothing in UTM or the VM.
     public static let lookingTools: Set<String> = [
         "list_vms", "screenshot_vm", "list_snapshots", "get_vm_ip",
-        "read_guest_file", "copy_from_guest", "check_command", "wait_for_vm", "find_text",
+        "read_guest_file", "copy_from_guest", "check_command", "wait_for_vm", "find_text", "wait_for_text",
     ]
 
     /// Also allowed on a protected VM: they add something without changing what's there.

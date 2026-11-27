@@ -21,6 +21,6 @@ let package = Package(
                 .product(name: "MCP", package: "swift-sdk"),
             ]
         ),
-        .testTarget(name: "UTMKitTests", dependencies: ["UTMKit"]),
+        .testTarget(name: "UTMKitTests", dependencies: ["UTMKit"], resources: [.copy("Fixtures")]),
     ]
 )

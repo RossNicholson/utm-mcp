@@ -14,8 +14,8 @@ commit, then move on. Order agreed with Ross on 2026-11-27.
    through files in the guest, read in pieces; tested up to 1 MB.
 3. ✔︎ DONE 0.7.2 — ✅ **wait_for_vm** — started/stopped/paused/agent/signed_in. Also: stop_vm falls back
    to a guest-agent shutdown when Windows ignores the power button; start_vm says "already running".
-4. 🟡 **Find text on screen** — read screenshots with the Mac's Vision text recognition and return
-   where words are, so Claude can click "Install" by name. Plus **wait_for_text**.
+4. ✔︎ DONE 0.8.0 — 🟡 **Find text on screen** — find_text, wait_for_text, click with text (lists
+   matches when ambiguous). Also: launch_app reports quick exits and explorer.exe correctly.
 5. ✅ **Hands-off Windows install** — our own answer file on an ISO made with `hdiutil`: account,
    UK keyboard and time zone, no first-run screens, guest tools with the 3D driver.
 6. ✅ **Sandbox runs and install_app** — snapshot, install an .msi/.exe/.msix silently, run, collect

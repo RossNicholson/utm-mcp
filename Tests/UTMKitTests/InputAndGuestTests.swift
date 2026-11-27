@@ -221,3 +221,8 @@ final class GuestFilesRunner: ScriptRunner, @unchecked Sendable {
     let text = "#< CLIXML\r\nCouldn't start: file not found\r\n<Objs Version=\"1.1.0.1\" xmlns=\"x\"><Obj S=\"progress\" RefId=\"0\"><MS><I64 N=\"SourceId\">1</I64></MS></Obj></Objs>"
     #expect(UTM.plainCLIXML(text) == "Couldn't start: file not found\n")
 }
+
+@Test func explorerExitCodeOneCountsAsOpened() {
+    #expect(UTM.launchScript(program: "C:\\Windows\\explorer.exe", arguments: "ms-settings:", workingDirectory: nil, elevated: false).contains("elseif ($true -and $result -eq 1)"))
+    #expect(UTM.launchScript(program: "notepad.exe", arguments: nil, workingDirectory: nil, elevated: false).contains("elseif ($false -and $result -eq 1)"))
+}

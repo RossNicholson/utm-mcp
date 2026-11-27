@@ -29,6 +29,13 @@ accept licence terms (Windows, guest tools) without asking.
   Running commands' spool paths are saved in ~/Library/Caches/utm-mcp/running-commands.json.
 - PowerShell's `$input` is empty with -EncodedCommand; stdin is read with [Console]::In.ReadToEnd().
 - PowerShell stderr can mix plain lines ([Console]::Error) with CLIXML blocks; keep both.
+- Vision text recognition (find_text): enlarge 2× for 1024×768 UI text; set Latin languages
+  (automatic detection read "OK" as Cyrillic "оK", and it still does sometimes, so `latinised`
+  swaps lookalike letters). Light text on photos (desktop icons) misreads; dialogs read well.
+  The first Vision call after a new build can take ~50 s (model cache); then ~0.2 s.
+- launch_app: explorer.exe exits 1 after handing over (normal); notepad.exe on Windows 11 exits 0
+  at once and the Store app stays open. Watch the task 3 s before calling it started.
+- The VM's display can resize itself (1024×768 → 1400×1050); always use the latest image size.
 - `pull` needs the host file to exist already.
 - `duplicate` makes the copy but returns nothing: find the copy by name.
 - `update configuration` with a `drives` list removes any drive not listed by `id`.
@@ -57,8 +64,9 @@ accept licence terms (Windows, guest tools) without asking.
 
 ## Where we left off
 
-0.7.2 (2026-11-27): roadmap steps 1-3 done (protected VMs; any amount of command output; wait_for_vm).
-Working through ROADMAP.md one step at a time, live-testing each; next is step 4 (find text on screen).
+0.8.0 (2026-11-27): roadmap steps 1-4 done (protected VMs; any amount of command output; wait_for_vm;
+find_text/wait_for_text/click by text). Working through ROADMAP.md one step at a time, live-testing
+each; next is step 5 (hands-off Windows install).
 Ross doesn't mind what happens to any VM (2026-11-27).
 Before that, 0.6.1: 27 tools (power, screenshots, snapshots, typing/keys/clicks, guest commands
 and files, launch_app, create/clone/configure/delete VMs, ISOs, guest tools). 40 unit tests.
