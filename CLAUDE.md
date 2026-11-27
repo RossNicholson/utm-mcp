@@ -1,0 +1,49 @@
+# utm-mcp: notes for Claude
+
+Headless MCP server (Swift, stdio) that drives UTM 5.0.9+ through its AppleScript dictionary
+(`/Applications/UTM.app/Contents/Resources/UTM.sdef`). `UTMKit` holds everything that talks to UTM
+(no MCP code, unit-tested with a fake `ScriptRunner`); `utm-mcp` defines the tools.
+
+Repo is PRIVATE. Ask Ross before making it public or releasing it (Homebrew tap, signing).
+Ross said (2026-11-27): keep building until everything works, do anything with the VMs,
+accept licence terms (Windows, guest tools) without asking.
+
+## Build, test, run
+
+- `make build` / `make test` / `make release` (binary `.build/release/utm-mcp`), `make icon`.
+- Registered in Ross's Claude Code at user scope as `utm` → `.build/release/utm-mcp`
+  (rebuild release after changes; new sessions pick it up).
+- Live test client: send JSON-RPC over stdio (initialize, notifications/initialized, tools/call).
+- Test VMs live in `/Volumes/t7ssd/DevTools/VMs` ("Windows 11 Dev" is Ross's; Windows 11 ARM,
+  guest tools + experimental 3D driver, UK keyboard, user `dev` with no password).
+
+## UTM behaviour found the hard way
+
+- **Guest agent reads over ~16 KB in one call hang the Windows guest agent** until the VM restarts
+  ("Timed out waiting for RPC"). Read and write in 12 KB pieces (`UTM.chunkSize`, multiple of 3 so
+  base64 pieces join). UTM's own push/pull use 4 KB pieces and are fine.
+- `pull` needs the host file to exist already.
+- `duplicate` makes the copy but returns nothing: find the copy by name.
+- `update configuration` with a `drives` list removes any drive not listed by `id`.
+- Removable media (ISOs) live in UTM's registry, not the bundle: after a move/clone, insert again.
+- `import` copies into UTM's storage; `open -a UTM x.utm` registers in place (shortcut). Moving =
+  export, delete, open (what UTM's own Move does, minus registry).
+- Running VM with GPU acceleration can't be snapshotted ("Suspend is not supported…"): stop first.
+- An idle Windows guest (display off after 5 min) ignores the first ACPI shutdown request and UTM's
+  capture returns the last frame from before the display went dark. stop_vm asks twice;
+  screenshot_vm taps Ctrl (scan codes 29, 157) first.
+- `input keystroke` maps text with the **Mac's** layout. We send our own scan codes per guest layout
+  (us/gb) via `input scan code` (extended keys 0xE0xx, release = code | 0x80).
+- Guest exec on Windows runs as SYSTEM in session 0: no visible windows, no HKCU of the user.
+  `launch_app` uses an interactive scheduled task for the signed-in user.
+- PowerShell run without a console writes errors as CLIXML on stderr: `plainCLIXML` converts it.
+- `get result` frees the guest process once it has exited: asking again gives "PID lld does not exist".
+- `make new virtual machine` removes displays and sound by default; give them in the record.
+
+## Where we left off
+
+0.6.0 (2026-11-27): 27 tools (power, screenshots, snapshots, typing/keys/clicks, guest commands
+and files, launch_app, create/clone/configure/delete VMs, ISOs, guest tools). 40 unit tests.
+End-to-end test in progress: "MCP Win Test" created by create_vm on the T7, Windows 11 being
+installed only through MCP tools; delete it when done. Then 1.0: signing, Homebrew tap, release
+notes (all need Ross's go-ahead).
