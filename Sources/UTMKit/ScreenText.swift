@@ -48,6 +48,14 @@ public struct TextOnScreen: Codable, Equatable, Sendable {
         confidence = try c.decode(Double.self, forKey: .confidence)
     }
 
+    /// The same text with its box in screenshot pixels.
+    func scaled(_ size: ScreenScale) -> TextOnScreen {
+        guard size.scale < 1 else { return self }
+        return TextOnScreen(text: text, line: line, x: size.toScreenshot(x), y: size.toScreenshot(y),
+                            width: max(1, size.toScreenshot(width)), height: max(1, size.toScreenshot(height)),
+                            confidence: confidence, approximate: approximate)
+    }
+
     /// Whether the whole line is the query (ignoring case, accents and outer spaces/punctuation).
     public func isWholeLine(_ query: String) -> Bool {
         ScreenReader.normalized(line).trimmingCharacters(in: .punctuationCharacters.union(.symbols).union(.whitespaces))
@@ -224,8 +232,13 @@ public enum ScreenReader {
 
 extension UTM {
     /// Text on `vm`'s screen now (see `ScreenReader.read`).
+    /// Positions are in screenshot pixels (see `ScreenScale`); the text is read at full size.
     public func findText(_ query: String?, on vm: VirtualMachine, wake: Bool = true) throws -> [TextOnScreen] {
-        try ScreenReader.read(png: try screenshot(vm, wake: wake), query: query)
+        let png = try screenshot(vm, wake: wake)
+        let (w, h) = Self.pixelSize(png) ?? (0, 0)
+        let size = ScreenScale(width: w, height: h)
+        ScreenSizes.shared.set(vm, size)
+        return try ScreenReader.read(png: png, query: query).map { $0.scaled(size) }
     }
 
     /// Waits until `query` is on screen (or, with `gone`, no longer is). Returns the matches when

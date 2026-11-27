@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.19.0"
+let version = "0.20.0"
 let utm = UTM()
 
 if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {
@@ -183,14 +183,19 @@ let tools: [Tool] = [
     Tool(
         name: "type_text",
         title: "Type text",
-        description: "Type text into the VM as if on its keyboard, into whatever has focus. Newlines press Enter and tabs press Tab. Set layout to the guest's keyboard layout (us or gb) so symbols like \" @ # \\ come out right. Only characters on that layout's keys work; for anything else write a file with write_guest_file. Take a screenshot afterwards to check.",
+        description: "Type text into the VM, into whatever has focus. Newlines press Enter and tabs press Tab. By default (method auto) it presses the keys, using the guest's keyboard layout (read from Windows; us or gb so symbols like \" @ # \\ come out right), and in Windows pastes instead when the text has characters that layout can't type (accents, emoji, other scripts) or the layout is one utm-mcp doesn't know: the text goes on the signed-in user's clipboard and Ctrl+V is pressed (with UTM's clipboard sharing on, the Mac's clipboard gets it too). Take a screenshot afterwards to check.",
         inputSchema: schema([
             "vm": vmArgument(),
             "text": .object(["type": "string", "description": "The text to type."]),
             "layout": .object([
                 "type": "string",
                 "enum": .array(KeyboardLayout.allCases.map { .string($0.rawValue) }),
-                "description": "The guest OS's keyboard layout: us (default) or gb (UK).",
+                "description": "The guest OS's keyboard layout: us or gb (UK). Defaults to what Windows says, else us.",
+            ]),
+            "method": .object([
+                "type": "string",
+                "enum": .array(["auto", "keys", "paste"].map { .string($0) }),
+                "description": "auto (default): keys when they can type it, else paste. keys: always press keys (works before Windows is set up and in Linux). paste: Windows clipboard and Ctrl+V (needs someone signed in and the guest agent).",
             ]),
         ], required: ["vm", "text"]),
         annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
@@ -228,6 +233,26 @@ let tools: [Tool] = [
         ], required: ["vm"]),
         annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
     ),
+    Tool(
+        name: "mouse",
+        title: "Move, drag or scroll",
+        description: "Windows guests: move the pointer (to hover, e.g. for a tooltip or a menu that opens on hover), drag (move a window or slider, select text, drag and drop) or scroll the wheel, in the screenshot's pixels like click. Uses Windows' own input in the signed-in user's session, so it needs someone signed in and the guest agent; each action takes a couple of seconds. For a plain click use click. In Linux, scroll with press_keys (pagedown) instead.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "action": .object(["type": "string", "enum": .array(["move", "drag", "scroll"].map { .string($0) }), "description": "What to do."]),
+            "x": .object(["type": "integer", "minimum": 0, "description": "move/drag: where (drag: where it starts). scroll: where to point first; omit to scroll wherever the pointer is."]),
+            "y": .object(["type": "integer", "minimum": 0, "description": "See x."]),
+            "text": .object(["type": "string", "description": "Instead of x and y: words on screen to point at (their middle), as click does."]),
+            "to_x": .object(["type": "integer", "minimum": 0, "description": "drag: where to let go."]),
+            "to_y": .object(["type": "integer", "minimum": 0, "description": "drag: where to let go."]),
+            "button": .object(["type": "string", "enum": .array(MouseButton.allCases.map { .string($0.rawValue) }), "description": "drag: which button to hold. Defaults to left."]),
+            "direction": .object(["type": "string", "enum": .array(["down", "up", "left", "right"].map { .string($0) }), "description": "scroll: which way. Defaults to down."]),
+            "amount": .object(["type": "integer", "minimum": 1, "maximum": 50, "description": "scroll: how many wheel notches (about 3 lines each). Defaults to 5."]),
+            "elevated": .object(["type": "boolean", "description": "Act as administrator, needed to drive a window that runs as administrator (Windows ignores input sent to it otherwise). Defaults to false."]),
+        ], required: ["vm", "action"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
+    ),
+
     Tool(
         name: "run_command",
         title: "Run command in guest",
@@ -504,7 +529,7 @@ func commandLine(_ arguments: [String: Value]?, _ key: String) throws -> String?
         guard let string = part.stringValue else { throw ScriptError("\(key) should be a string or an array of strings.") }
         return string
     }
-    return strings.isEmpty ? nil : strings.map(windowsQuoted).joined(separator: " ")
+    return strings.isEmpty ? nil : strings.map(UTM.windowsQuote).joined(separator: " ")
 }
 
 func byteCount(_ bytes: Int64) -> String {
@@ -803,10 +828,12 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 
     case "screenshot":
         let vm = try requireVM(params.arguments)
-        let png = try utm.screenshot(vm, wake: params.arguments?["wake"]?.boolValue ?? !protection.isProtected(vm))
-        let size = pngSize(png).map { "\($0.0)×\($0.1) pixels. click takes coordinates in these pixels." } ?? ""
+        let shot = try utm.scaledScreenshot(vm, wake: params.arguments?["wake"]?.boolValue ?? !protection.isProtected(vm))
+        let s = shot.size
+        let size = "\(s.scaledWidth)×\(s.scaledHeight) pixels" + (s.scale < 1 ? " (the screen is \(s.width)×\(s.height), scaled to fit)" : "")
+            + ". click, mouse and find_text use these pixels."
         return .init(content: [
-            .image(data: png.base64EncodedString(), mimeType: "image/png", annotations: nil, _meta: nil),
+            .image(data: shot.png.base64EncodedString(), mimeType: "image/png", annotations: nil, _meta: nil),
             .text(text: "Screen of \(vm.name): \(size)", annotations: nil, _meta: nil),
         ], isError: false)
 
@@ -850,14 +877,30 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 
     case "type_text":
         let vm = try requireVM(params.arguments)
-        let raw = params.arguments?["layout"]?.stringValue ?? KeyboardLayout.us.rawValue
-        guard let layout = KeyboardLayout(rawValue: raw.lowercased()) else {
-            throw ScriptError("Unknown layout \"\(raw)\". Use us or gb.")
-        }
         // Whitespace alone (a space, a new line) is fine to type.
         guard let typed = params.arguments?["text"]?.stringValue, !typed.isEmpty else { throw ScriptError("Missing the text argument.") }
+        let method = params.arguments?["method"]?.stringValue ?? "auto"
+        guard ["auto", "keys", "paste"].contains(method) else { throw ScriptError("Unknown method \"\(method)\". Use auto, keys or paste.") }
+        if method == "paste" {
+            try utm.paste(typed, into: vm)
+            return text("Pasted \(typed.count) characters into \(vm.name) (through its clipboard and Ctrl+V).")
+        }
+        var layout = KeyboardLayout.us, how = "us layout"
+        var unknownLayout: String?
+        if let raw = params.arguments?["layout"]?.stringValue {
+            guard let given = KeyboardLayout(rawValue: raw.lowercased()) else { throw ScriptError("Unknown layout \"\(raw)\". Use us or gb.") }
+            layout = given; how = "\(given.rawValue) layout"
+        } else if let id = utm.windowsKeyboardLayout(of: vm) {
+            if let known = UTM.layout(forWindowsID: id) { layout = known; how = "\(known.rawValue) layout, from Windows" } else { unknownLayout = id }
+        }
+        if method == "auto" && (unknownLayout != nil || !UTM.canType(typed, layout: layout)) && utm.windowsKeyboardLayout(of: vm) != nil {
+            try utm.paste(typed, into: vm)
+            let why = unknownLayout.map { "Windows' keyboard layout is \($0), which utm-mcp can't type with" } ?? "the \(layout.rawValue) layout can't type all of it"
+            return text("Pasted \(typed.count) characters into \(vm.name) through its clipboard and Ctrl+V (\(why)).")
+        }
         try utm.type(typed, layout: layout, into: vm)
-        return text("Typed \(typed.count) characters into \(vm.name) (\(layout.rawValue) layout).")
+        let warning = unknownLayout.map { " Windows' keyboard layout is \($0), not us or gb, so symbols may have come out wrong: check with a screenshot, or use method paste." } ?? ""
+        return text("Typed \(typed.count) characters into \(vm.name) (\(how)).\(warning)")
 
     case "press_keys":
         let vm = try requireVM(params.arguments)
@@ -865,6 +908,48 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         guard !combos.isEmpty else { throw ScriptError("Missing keys, e.g. [\"win+r\"].") }
         try utm.press(combos, on: vm)
         return text("Pressed \(combos.joined(separator: ", ")) in \(vm.name).")
+
+    case "mouse":
+        let vm = try requireVM(params.arguments)
+        let a = params.arguments
+        let action = try requireString(a, "action")
+        func spot() throws -> (Int, Int)? {
+            if let wanted = a?["text"]?.stringValue, !wanted.isEmpty {
+                let found = try pickText(wanted, match: try intArgument(a, "match", in: 1...1000), on: vm)
+                return (found.centerX, found.centerY)
+            }
+            guard a?["x"] != nil || a?["y"] != nil else { return nil }
+            return (try requireInt(a, "x", in: 0...16384), try requireInt(a, "y", in: 0...16384))
+        }
+        let elevated = a?["elevated"]?.boolValue ?? false
+        switch action {
+        case "move":
+            guard let (x, y) = try spot() else { throw ScriptError("move needs x and y, or text.") }
+            try utm.mouse(.move(x: x, y: y), elevated: elevated, in: vm)
+            return text("Moved the pointer to (\(x), \(y)) in \(vm.name).")
+        case "drag":
+            guard let (x, y) = try spot() else { throw ScriptError("drag needs where to start (x and y, or text) and to_x, to_y.") }
+            let toX = try requireInt(a, "to_x", in: 0...16384), toY = try requireInt(a, "to_y", in: 0...16384)
+            let raw = a?["button"]?.stringValue ?? "left"
+            guard let button = MouseButton(rawValue: raw) else { throw ScriptError("Unknown button \"\(raw)\". Use left, right or middle.") }
+            try utm.mouse(.drag(fromX: x, fromY: y, toX: toX, toY: toY, button: button), elevated: elevated, in: vm)
+            return text("Dragged (\(button.rawValue) button) from (\(x), \(y)) to (\(toX), \(toY)) in \(vm.name).")
+        case "scroll":
+            let at = try spot()
+            let amount = try intArgument(a, "amount", in: 1...50) ?? 5
+            let direction = a?["direction"]?.stringValue ?? "down"
+            let (down, right): (Int, Int) = switch direction {
+            case "down": (amount, 0)
+            case "up": (-amount, 0)
+            case "right": (0, amount)
+            case "left": (0, -amount)
+            default: throw ScriptError("Unknown direction \"\(direction)\". Use down, up, left or right.")
+            }
+            try utm.mouse(.scroll(x: at?.0, y: at?.1, down: down, right: right), elevated: elevated, in: vm)
+            return text("Scrolled \(direction) \(amount) notch\(amount == 1 ? "" : "es")\(at.map { " at (\($0.0), \($0.1))" } ?? "") in \(vm.name).")
+        default:
+            throw ScriptError("Unknown action \"\(action)\". Use move, drag or scroll.")
+        }
 
     case "click":
         let vm = try requireVM(params.arguments)

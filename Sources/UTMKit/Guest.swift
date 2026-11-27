@@ -31,7 +31,7 @@ extension UTM {
             // The user's script runs as its own script block so error messages quote only their code.
             // Passed as base64 so no character in it can end the string early.
             let encoded = Data(command.utf8).base64EncodedString()
-            let script = "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; . ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('\(encoded)'))))"
+            let script = "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; [Console]::InputEncoding=[Text.Encoding]::UTF8; . ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('\(encoded)'))))"
             return ("powershell.exe", encodedPowerShell(script))
         case .cmd:
             return ("cmd.exe", ["/d", "/s", "/c", command])
@@ -411,16 +411,4 @@ extension UTM {
         try run(Self.launchScript(program: program, arguments: arguments, workingDirectory: workingDirectory, elevated: elevated),
                 shell: .powershell, timeout: 60, in: vm)
     }
-}
-
-/// One argument quoted for a Windows command line (the rules CommandLineToArgvW reads).
-public func windowsQuoted(_ argument: String) -> String {
-    if !argument.isEmpty && !argument.contains(where: { " \t\"".contains($0) }) { return argument }
-    var out = "\"", slashes = 0
-    for c in argument {
-        if c == "\\" { slashes += 1; continue }
-        if c == "\"" { out += String(repeating: "\\", count: slashes * 2 + 1) + "\"" } else { out += String(repeating: "\\", count: slashes) + String(c) }
-        slashes = 0
-    }
-    return out + String(repeating: "\\", count: slashes * 2) + "\""
 }

@@ -120,7 +120,7 @@ extension UTM {
     /// What a long script's .ps1 holds: a UTF-8 BOM (Windows PowerShell 5.1 reads files without
     /// one as the ANSI code page) and the settings `invocation` gives inline scripts.
     static func scriptFile(_ script: String) -> Data {
-        Data([0xEF, 0xBB, 0xBF]) + Data(("$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [Text.Encoding]::UTF8\r\n" + script).utf8)
+        Data([0xEF, 0xBB, 0xBF]) + Data(("$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::InputEncoding = [Text.Encoding]::UTF8\r\n" + script).utf8)
     }
 
     /// powershell.exe arguments running `script`, passed as UTF-16LE base64 so nothing needs quoting.
@@ -134,10 +134,10 @@ extension UTM {
     /// loses accents and anything outside it ("héllo ✓" came back as "h‚llo û"). It reads the code
     /// page when it starts (a `chcp 65001 &` in the same command line doesn't help, seen live), so
     /// runners set the console to UTF-8 before starting anything.
-    static let consoleUTF8 = "try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }"
+    static let consoleUTF8 = "try { [Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::InputEncoding = [Text.Encoding]::UTF8 } catch { }"
 
     /// One argument quoted for a Windows command line (the rules CommandLineToArgvW and the C runtime use).
-    static func windowsQuote(_ argument: String) -> String {
+    public static func windowsQuote(_ argument: String) -> String {
         if !argument.isEmpty && !argument.contains(where: { " \t\n\u{0B}\"".contains($0) }) { return argument }
         var quoted = "\""
         var slashes = 0

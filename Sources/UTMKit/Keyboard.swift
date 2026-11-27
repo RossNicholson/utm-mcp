@@ -152,9 +152,10 @@ public enum MouseButton: String, CaseIterable, Sendable {
 }
 
 extension UTM {
-    /// Clicks at a point in the pixels of the VM's screenshot.
+    /// Clicks at a point in screenshot pixels (see `ScreenScale`).
     public func click(_ vm: VirtualMachine, x: Int, y: Int, button: MouseButton = .left, count: Int = 1) throws {
-        let one = "input mouse click vm at {\(x), \(y)} with mouse button \(button.rawValue)"
+        let (gx, gy) = try guestPoint(x, y, on: vm)
+        let one = "input mouse click vm at {\(gx), \(gy)} with mouse button \(button.rawValue)"
         _ = try runner.run(tell(vm, Array(repeating: one, count: max(1, min(count, 3))).joined(separator: "\n    ")))
     }
 }

@@ -51,8 +51,17 @@ import Testing
 
 @Test func doubleClickSendsTwoClicks() throws {
     let runner = FakeRunner()
+    ScreenSizes.shared.set(windowsVM, ScreenScale(width: 800, height: 600))
     try UTM(runner: runner).click(windowsVM, x: 10, y: 20, button: .right, count: 2)
     #expect(runner.scripts[0].components(separatedBy: "input mouse click vm at {10, 20} with mouse button right").count == 3)
+}
+
+@Test func clicksAreInScreenshotPixels() throws {
+    let runner = FakeRunner()
+    let big = VirtualMachine(id: "BIG-SCREEN", name: "Big", status: "started", backend: "qemu")
+    ScreenSizes.shared.set(big, ScreenScale(width: 2560, height: 1440))
+    try UTM(runner: runner).click(big, x: 640, y: 360)
+    #expect(runner.scripts[0].contains("input mouse click vm at {1280, 720}"))
 }
 
 @Test func powershellCommandIsEncoded() throws {
@@ -283,12 +292,4 @@ final class GuestFilesRunner: ScriptRunner, @unchecked Sendable {
     registry.set(spool, vm: vm, pid: 3)
     registry.forget(vm: vm)
     #expect(registry.take(vm: vm, pid: 2) == nil && registry.take(vm: vm, pid: 3) == nil)
-}
-
-@Test func windowsArgumentsAreQuoted() {
-    #expect(windowsQuoted("/S") == "/S")
-    #expect(windowsQuoted("C:\\Program Files\\App") == "\"C:\\Program Files\\App\"")
-    #expect(windowsQuoted("") == "\"\"")
-    #expect(windowsQuoted("say \"hi\"") == "\"say \\\"hi\\\"\"")
-    #expect(windowsQuoted("C:\\dir with space\\") == "\"C:\\dir with space\\\\\"")
 }
