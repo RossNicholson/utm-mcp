@@ -79,23 +79,25 @@ extension UTM {
             do {
                 Start-Sleep -Milliseconds 300
                 if (Test-Path -LiteralPath $code) { break }
+                $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+                # The command removed its own task: it keeps running, so keep waiting for its code.
+                if (-not $task) { $gone = $true; $ended = $false; continue }
                 $info = Get-ScheduledTaskInfo -TaskName $name
-                $state = (Get-ScheduledTask -TaskName $name).State
                 # 267011: hasn't run yet; 267009: running.
-                $ended = $state -ne 'Running' -and $info.LastTaskResult -ne 267011 -and $info.LastTaskResult -ne 267009
+                $ended = $task.State -ne 'Running' -and $info.LastTaskResult -ne 267011 -and $info.LastTaskResult -ne 267009
             } while (-not $ended -and (Get-Date) -lt $deadline)
             if (-not (Test-Path -LiteralPath $code)) {
                 if (-not $ended) {
                     [Console]::Error.WriteLine("Still running as $user after \(wait)s. Its output is going to $dir\\out and $dir\\err, and its exit code goes to $dir\\code when it finishes: read them with read_guest_file. To stop it: run_command Stop-ScheduledTask $name.")
                     exit \(stillRunningCode)
                 }
-                Unregister-ScheduledTask -TaskName $name -Confirm:$false
+                Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
                 $why = switch ($info.LastTaskResult) { 2147942402 { ': file not found' } 2147942405 { ': access denied' } default { '' } }
                 [Console]::Error.WriteLine(("It didn't run as ${user}: task result 0x{0:X}" -f $info.LastTaskResult) + $why + '.')
                 Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
                 exit 1
             }
-            Unregister-ScheduledTask -TaskName $name -Confirm:$false
+            Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
             foreach ($stream in 'out', 'err') {
                 $f = Join-Path $dir $stream
                 if (Test-Path -LiteralPath $f) {
