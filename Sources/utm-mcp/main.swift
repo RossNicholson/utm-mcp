@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.6.0"
+let version = "0.6.1"
 let utm = UTM()
 
 // MARK: Tool definitions
@@ -254,7 +254,7 @@ let tools: [Tool] = [
     Tool(
         name: "create_vm",
         title: "Create VM",
-        description: "Create a new QEMU VM in UTM, stopped, ready to install from an ISO. os windows11 sets it up like UTM's Windows wizard (TPM 2.0, UEFI, NVMe disk, local-time clock, 3D-capable display) and mounts UTM's guest tools (downloaded first if needed), which also hold an answer file that lets Windows 11 install without the TPM/Secure Boot checks. After start_vm, a Windows ISO shows 'Press any key to boot from CD or DVD' for a few seconds: press_keys enter straight away, then drive the installer with screenshot_vm, click and type_text. linux uses a VirtIO disk and display; other is a plain disk.",
+        description: "Create a new QEMU VM in UTM, stopped, ready to install from an ISO. os windows11 sets it up like UTM's Windows wizard (TPM 2.0, UEFI, NVMe disk, local-time clock, 3D-capable display) and mounts UTM's guest tools (downloaded first if needed). Once Windows is at the desktop, install the tools from that drive (utm-guest-tools.exe; /S installs silently with the standard display driver, the installer window offers the 3D one) to get the guest agent the command and file tools need. After start_vm, a Windows ISO shows 'Press any key to boot from CD or DVD' for a few seconds: press_keys enter straight away, then drive the installer with screenshot_vm, click and type_text. linux uses a VirtIO disk and display; other is a plain disk.",
         inputSchema: schema([
             "name": .object(["type": "string", "description": "Name for the VM."]),
             "os": .object([
@@ -317,14 +317,14 @@ let tools: [Tool] = [
     Tool(
         name: "install_guest_tools",
         title: "Install guest tools",
-        description: "Mount UTM's Windows guest tools in an empty removable drive of a QEMU VM, downloading the latest first if needed. In Windows, run utm-guest-tools.exe from that drive (or it runs from the answer file during a fresh install). They give the guest agent that run_command and the file tools need, plus clipboard sharing and display drivers.",
+        description: "Mount UTM's Windows guest tools in an empty removable drive of a QEMU VM, downloading the latest first if needed. In Windows, run utm-guest-tools.exe from that drive (/S installs silently with the standard display driver; the installer window offers the 3D one). They give the guest agent that run_command and the file tools need, plus clipboard sharing and display drivers.",
         inputSchema: schema(["vm": vmArgument()], required: ["vm"]),
         annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true)
     ),
     Tool(
         name: "launch_app",
         title: "Launch app on desktop",
-        description: "Windows guests: start a program on the signed-in user's desktop, where it's visible and can be driven with screenshot_vm, click and type_text (run_command can't do this; it runs as SYSTEM in the background). Returns once it has started; take a screenshot to see it. Needs someone signed in and the guest agent.",
+        description: "Windows guests: start a program on the signed-in user's desktop, where it's visible and can be driven with screenshot_vm, click and type_text (run_command can't do this; it runs as SYSTEM in the background). Returns once it has started. Windows doesn't let it take keyboard focus, so click its window (screenshot_vm shows where) before type_text or press_keys. Needs someone signed in and the guest agent.",
         inputSchema: schema([
             "vm": vmArgument(),
             "program": .object(["type": "string", "description": "Full path of the .exe, or a name on the PATH like notepad.exe. Documents and URLs open with explorer.exe and the path as arguments."]),
@@ -444,7 +444,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         }
         return text(now.status == "stopped"
             ? "Stopped \(vm.name) (\(method.rawValue)\(askedAgain ? ", sent twice: the first went unanswered" : ""))."
-            : "Asked \(vm.name) to stop (\(method.rawValue)), but after \(Int(wait))s it's \(now.status). The guest may still be shutting down or may be ignoring the request; check with list_vms or screenshot_vm, or use method force.")
+            : "Asked \(vm.name) to stop (\(method.rawValue)), but after \(Int(wait))s it's \(now.status). The guest may still be shutting down or may be ignoring the request; check with screenshot_vm. If it shows Windows installing updates, wait for it to finish; otherwise method force stops it (unsaved work in the guest is lost).")
 
     case "suspend_vm":
         let vm = try requireVM(params.arguments)
@@ -600,7 +600,8 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         let result = try utm.launch(try requireString(args, "program"), arguments: args?["arguments"]?.stringValue,
                                     workingDirectory: args?["working_directory"]?.stringValue,
                                     elevated: args?["elevated"]?.boolValue ?? false, in: vm)
-        return text(describe(result), isError: result.exitCode != 0)
+        let note = result.exitCode == 0 ? "\n\nIt opens without keyboard focus: click its window before typing." : ""
+        return text(describe(result) + note, isError: result.exitCode != 0)
 
     case "create_vm":
         let name = try requireString(params.arguments, "name")
@@ -666,7 +667,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
     case "install_guest_tools":
         let vm = try requireVM(params.arguments)
         try utm.installGuestTools(vm)
-        return text("UTM's guest tools are mounted in \(vm.name)\(vm.status == "stopped" ? " (it gets them at its next start)" : ""). In Windows, run utm-guest-tools.exe from that drive.")
+        return text("UTM's guest tools are mounted in \(vm.name)\(vm.status == "stopped" ? " (it gets them at its next start)" : ""). In Windows, run utm-guest-tools.exe from that drive (with /S for a silent install with the standard display driver; the installer window offers the 3D driver).")
 
     default:
         return text("Unknown tool \(params.name).", isError: true)

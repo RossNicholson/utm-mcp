@@ -39,11 +39,17 @@ accept licence terms (Windows, guest tools) without asking.
 - PowerShell run without a console writes errors as CLIXML on stderr: `plainCLIXML` converts it.
 - `get result` frees the guest process once it has exited: asking again gives "PID lld does not exist".
 - `make new virtual machine` removes displays and sound by default; give them in the record.
+- Guest tools do NOT install themselves on a fresh Windows from create_vm: run utm-guest-tools.exe
+  at the desktop (`/S` = silent, standard "DOD" display driver; the installer window offers 3D).
+- Windows setup (OOBE) lists ignore typing; it offers a local account straight away here.
+- Windows won't let a launch_app window take focus: click it before typing.
+- Shutdown can take many minutes when Windows installs updates on the way down; never force it then.
 
 ## Where we left off
 
-0.6.0 (2026-11-27): 27 tools (power, screenshots, snapshots, typing/keys/clicks, guest commands
+0.6.1 (2026-11-27): 27 tools (power, screenshots, snapshots, typing/keys/clicks, guest commands
 and files, launch_app, create/clone/configure/delete VMs, ISOs, guest tools). 40 unit tests.
-End-to-end test in progress: "MCP Win Test" created by create_vm on the T7, Windows 11 being
-installed only through MCP tools; delete it when done. Then 1.0: signing, Homebrew tap, release
+End-to-end test PASSED 2026-11-27: "MCP Win Test" created by create_vm on the T7 and Windows 11
+installed to the desktop only through MCP tools (then guest tools, run_command, copy, launch_app),
+then deleted. Also proven from a fresh `claude -p` session using the registered server. Then 1.0: signing, Homebrew tap, release
 notes (all need Ross's go-ahead).
