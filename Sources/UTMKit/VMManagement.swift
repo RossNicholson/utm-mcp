@@ -21,9 +21,12 @@ public struct NewVM: Sendable {
     public var architecture: String
     /// Folder to keep the VM in. nil keeps it in UTM's own storage.
     public var folder: String?
+    /// Windows 11 with an ISO: install hands-off with these settings. nil: install by hand.
+    public var windowsSetup: WindowsSetup?
 
     public init(name: String, os: GuestOS, iso: String?, memoryMiB: Int, cpuCores: Int, diskGiB: Int,
-                architecture: String = "aarch64", folder: String? = nil) {
+                architecture: String = "aarch64", folder: String? = nil, windowsSetup: WindowsSetup? = nil) {
+        self.windowsSetup = windowsSetup
         self.name = name
         self.os = os
         self.iso = iso
@@ -100,7 +103,11 @@ extension UTM {
             try setISO(iso, of: vm)
         }
         if spec.os == .windows11 {
-            try installGuestTools(vm)
+            if let setup = spec.windowsSetup, spec.iso != nil {
+                _ = try attachWindowsSetup(setup, to: vm)
+            } else {
+                try installGuestTools(vm)
+            }
         }
         return try find(vm.id)
     }

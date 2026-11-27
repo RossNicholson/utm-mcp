@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.8.0"
+let version = "0.9.0"
 let utm = UTM()
 
 /// --protect and --read-only, fixed for the life of the process so Claude can't change them.
@@ -300,7 +300,7 @@ let tools: [Tool] = [
     Tool(
         name: "create_vm",
         title: "Create VM",
-        description: "Create a new QEMU VM in UTM, stopped, ready to install from an ISO. os windows11 sets it up like UTM's Windows wizard (TPM 2.0, UEFI, NVMe disk, local-time clock, 3D-capable display) and mounts UTM's guest tools (downloaded first if needed). Once Windows is at the desktop, install the tools from that drive (utm-guest-tools.exe; /S installs silently with the standard display driver, the installer window offers the 3D one) to get the guest agent the command and file tools need. After start_vm, a Windows ISO shows 'Press any key to boot from CD or DVD' for a few seconds: press_keys enter straight away, then drive the installer with screenshot_vm, click and type_text. linux uses a VirtIO disk and display; other is a plain disk.",
+        description: "Create a new QEMU VM in UTM, ready to install from an ISO. os windows11 sets it up like UTM's Windows wizard (TPM 2.0, UEFI, NVMe disk, local-time clock, 3D-capable display). With a Windows ISO it installs hands-off by default: an answer file creates the account (username, default dev, no password unless given), sets the language, keyboard and time zone (the Mac's, unless given), skips every setup screen, and at first sign-in installs UTM's guest tools so run_command and the file tools work. With start true it also starts the VM and presses the boot key; then wait_for_vm until agent (timeout 1800; the install takes about 15-30 minutes) and it's ready. unattended false mounts the guest tools for a by-hand install instead (press_keys enter at 'Press any key to boot from CD or DVD', then drive the installer with screenshot_vm, click and type_text). linux uses a VirtIO disk and display; other is a plain disk.",
         inputSchema: schema([
             "name": .object(["type": "string", "description": "Name for the VM."]),
             "os": .object([
@@ -314,6 +314,15 @@ let tools: [Tool] = [
             "disk_gb": .object(["type": "integer", "minimum": 1, "description": "Disk size in GiB; the file only grows as it's used. Defaults to 128 for windows11, 64 otherwise."]),
             "architecture": .object(["type": "string", "description": "QEMU architecture. Defaults to aarch64 (native and fast on Apple silicon); x86_64 is emulated and slow."]),
             "folder": .object(["type": "string", "description": "Folder on the Mac to keep the VM in, e.g. an external drive. Omit to use UTM's own storage."]),
+            "start": .object(["type": "boolean", "description": "Start the VM straight away (and, for a Windows ISO, press the boot-from-CD key). Defaults to false."]),
+            "unattended": .object(["type": "boolean", "description": "windows11 with an ISO: install hands-off. Defaults to true."]),
+            "username": .object(["type": "string", "description": "Hands-off Windows: the local administrator account. Defaults to dev."]),
+            "password": .object(["type": "string", "description": "Hands-off Windows: its password. Defaults to none (Windows then signs in by itself). It's stored in plain text on the setup ISO in the VM's folder."]),
+            "locale": .object(["type": "string", "description": "Hands-off Windows: regional format and keyboard as a language tag, e.g. en-GB. Defaults to the Mac's."]),
+            "keyboard": .object(["type": "string", "description": "Hands-off Windows: keyboard, if different from locale: a language tag (en-US) or Windows input locale (0809:00000809)."]),
+            "time_zone": .object(["type": "string", "description": "Hands-off Windows: Windows time zone name, e.g. GMT Standard Time. Defaults to the Mac's."]),
+            "edition": .object(["type": "string", "description": "Hands-off Windows: edition name in the ISO. Defaults to Windows 11 Pro."]),
+            "gpu_3d": .object(["type": "boolean", "description": "Hands-off Windows: also install UTM's experimental VirtIO GPU 3D driver (hardware 3D, can glitch). Defaults to false (the stable display-only driver)."]),
         ], required: ["name", "os"]),
         annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true)
     ),
@@ -758,20 +767,49 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         guard let os = GuestOS(rawValue: rawOS) else { throw ScriptError("Unknown os \"\(rawOS)\". Use windows11, linux or other.") }
         let iso = try optionalHostPath(params.arguments, "iso")
         let folder = try optionalHostPath(params.arguments, "folder")
+        let a = params.arguments
+        var setup: WindowsSetup?
+        if os == .windows11, let iso, a?["unattended"]?.boolValue ?? true {
+            let password = a?["password"]?.stringValue
+            setup = WindowsSetup(
+                username: a?["username"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? "dev",
+                password: password?.isEmpty == true ? nil : password,
+                locale: a?["locale"]?.stringValue ?? WindowsSetup.macLocale(),
+                keyboard: a?["keyboard"]?.stringValue,
+                timeZone: a?["time_zone"]?.stringValue ?? WindowsSetup.windowsTimeZone(for: .current),
+                setupLanguage: UTM.windowsSetupLanguage(iso: iso),
+                edition: a?["edition"]?.stringValue ?? "Windows 11 Pro",
+                gpu3D: a?["gpu_3d"]?.boolValue ?? false)
+        }
         let spec = NewVM(
             name: name, os: os, iso: iso,
             memoryMiB: params.arguments?["memory_mb"]?.intValue ?? (os == .windows11 ? 8192 : 4096),
             cpuCores: params.arguments?["cpu_cores"]?.intValue ?? 4,
             diskGiB: params.arguments?["disk_gb"]?.intValue ?? (os == .windows11 ? 128 : 64),
             architecture: params.arguments?["architecture"]?.stringValue ?? "aarch64",
-            folder: folder)
-        let vm = try utm.createVM(spec)
+            folder: folder, windowsSetup: setup)
+        var vm = try utm.createVM(spec)
         let path = (try? utm.bundlePath(of: vm)) ?? "UTM's storage"
-        var next = "Start it with start_vm."
-        if os == .windows11 && iso != nil {
-            next = "Start it with start_vm and press_keys [\"enter\"] within a few seconds, at 'Press any key to boot from CD or DVD'. Then follow the installer with screenshot_vm."
+        let start = a?["start"]?.boolValue ?? false
+        if start {
+            try utm.start(vm)
+            if os == .windows11 && iso != nil { utm.pressBootKey(vm) }
+            vm = try utm.find(vm.id)
         }
-        return text("Created \(vm.name) (\(vm.id)) at \(path)\(iso.map { " with \(($0 as NSString).lastPathComponent) inserted" } ?? "")\(os == .windows11 ? " and UTM's guest tools mounted" : ""). \(next)")
+        var made = "Created \(vm.name) (\(vm.id)) at \(path)\(iso.map { " with \(($0 as NSString).lastPathComponent) inserted" } ?? "")"
+        let next: String
+        if let setup {
+            made += " and a hands-off setup disk (account \(setup.username)\(setup.password == nil ? ", no password" : ""), \(setup.locale), keyboard \(setup.keyboard ?? setup.locale), \(setup.timeZone), \(setup.edition)\(setup.gpu3D ? ", 3D GPU driver" : ""))"
+            next = start
+                ? "It's started and the boot key was pressed, so Windows is installing by itself. wait_for_vm until agent with timeout_seconds 1800: when the guest agent answers, Windows is at the desktop with the guest tools installed. The setup log is at \(WindowsSetup.logPath) in the guest."
+                : "Start it with start_vm and press_keys [\"enter\"] within a few seconds (at 'Press any key to boot from CD or DVD'), or create it with start true to have that done. Windows then installs by itself; wait_for_vm until agent with timeout_seconds 1800."
+        } else if os == .windows11 && iso != nil {
+            made += " and UTM's guest tools mounted"
+            next = start ? "It's started and the boot key was pressed: follow the installer with screenshot_vm." : "Start it with start_vm and press_keys [\"enter\"] within a few seconds, at 'Press any key to boot from CD or DVD'. Then follow the installer with screenshot_vm."
+        } else {
+            next = start ? "It's started." : "Start it with start_vm."
+        }
+        return text("\(made). \(next)")
 
     case "clone_vm":
         let vm = try requireVM(params.arguments)

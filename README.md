@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Let Claude Code drive your UTM virtual machines.</strong><br>
-  A small MCP server for the Mac. Ask Claude to start a VM, look at its screen, type and click in it, run commands and copy files inside it, snapshot it before a risky change and roll it back after, and it does it through <a href="https://mac.getutm.app">UTM</a>'s own commands. A single native binary with no window of its own: UTM is still the app you see.
+  A small MCP server for the Mac. Ask Claude to make a Windows VM from an ISO with no clicking, start it, read and click what's on its screen, type into it, run commands and copy files inside it, snapshot it before a risky change and roll it back after, and it does it through <a href="https://mac.getutm.app">UTM</a>'s own commands. A single native binary with no window of its own: UTM is still the app you see.
 </p>
 
 <p align="center">
@@ -20,6 +20,7 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#connect-claude-code">Connect Claude Code</a> ·
+  <a href="#a-windows-vm-from-nothing">A Windows VM from nothing</a> ·
   <a href="#the-tools">The tools</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#privacy">Privacy</a> ·
@@ -30,7 +31,7 @@
 
 ## Install
 
-utm-mcp isn't released yet. For now, [build it from source](#build-from-source). A Homebrew install comes with 1.0.
+utm-mcp isn't released yet. For now, [build it from source](#build-from-source). A Homebrew install comes with 1.0. What's being built until then is in [ROADMAP.md](ROADMAP.md).
 
 **Requirements:** macOS 14 Sonoma or later, and [UTM](https://mac.getutm.app) 5.0.9 or later (`brew install --cask utm`).
 
@@ -52,12 +53,30 @@ The first time, macOS asks whether your terminal (or Claude app) may control UTM
 
 Any app that speaks MCP over stdio can use it the same way: Claude Desktop, Cursor, VS Code and others. Point it at the `utm-mcp` binary.
 
+## A Windows VM from nothing
+
+With a Windows 11 ARM ISO from Microsoft on your Mac, one request is enough:
+
+> *"Make a Windows 11 VM called Test Box on my external drive from ~/Downloads/Win11_arm64.iso and tell me when it's ready."*
+
+Claude calls `create_vm` with `start: true`, then `wait_for_vm` until `agent`. In between, nobody clicks anything:
+
+1. utm-mcp builds a small setup disk next to the VM: UTM's guest tools plus an answer file and a first-sign-in script.
+2. It starts the VM and presses the "boot from CD" key for you.
+3. Windows installs by itself (about 15–30 minutes): edition, disk, licence, language, keyboard, time zone, account (`dev`, no password, unless you ask for others) and every setup screen are answered.
+4. At first sign-in the script installs UTM's guest tools, turns display sleep off and logs to `C:\Windows\Temp\utm-mcp-setup.log`.
+5. When the guest agent answers, `wait_for_vm` returns, and `run_command`, the file tools and `launch_app` all work.
+
+Language, keyboard and time zone follow your Mac unless you say otherwise (`locale`, `keyboard`, `time_zone`). `unattended: false` gives the by-hand install instead.
+
 ## The tools
+
+31 tools. Every one is marked read-only or destructive, so your AI app knows which to ask you about first.
 
 | Tool | What it does |
 |---|---|
-| `list_vms` | Every VM in UTM with its name, UUID, status (stopped, started, paused…) and backend (QEMU or Apple). |
-| `start_vm` | Starts a VM, or resumes a suspended one. |
+| `list_vms` | Every VM in UTM with its name, UUID, status (stopped, started, paused…) and backend (QEMU or Apple), and which are protected. |
+| `start_vm` | Starts a VM, or resumes a suspended one. Says so if it's already running. |
 | `stop_vm` | Shuts a VM down: a power-button request by default (sent twice, since an idle Windows often ignores the first, then through the guest agent if the guest ignores the button altogether), or `force` / `kill`, which stop it straight away and can lose unsaved work. Waits until it has stopped (up to 90 seconds by default). Marked destructive, so your AI app asks you first. |
 | `wait_for_vm` | Waits until a VM is `started`, `stopped` or `paused`, its guest agent answers (`agent`, with its IP addresses), or someone is signed in to Windows (`signed_in`). |
 | `suspend_vm` | Pauses a VM in memory. `start_vm` resumes it. |
@@ -73,13 +92,13 @@ Any app that speaks MCP over stdio can use it the same way: Claude Desktop, Curs
 | `type_text` | Types text into whatever has focus in the VM. Set `layout` to the guest's keyboard (`us` or `gb`) and every symbol comes out right, whatever your Mac's own layout is. |
 | `press_keys` | Presses keys and combinations in order: `win+r`, `ctrl+shift+esc`, `alt+f4`, `f5`, `down`, `enter`… |
 | `click` | Clicks (or double-clicks, or right-clicks) at a point, in the pixels of `screenshot_vm`'s image, or on text: `"text": "Install"` finds the words on screen and clicks them. If they appear more than once it lists them so Claude can pick one. |
-| `run_command` | Runs a command inside the VM with PowerShell, cmd, `sh` or directly, and returns the exit code and output. Long jobs hand back a pid for `check_command`. |
-| `check_command` | Gets the result of a command that was still running. |
+| `run_command` | Runs a command inside the VM with PowerShell, cmd, `sh` or directly, and returns the exit code and output. Any amount of output is fine; past 60 KB it says where the full output is in the VM. Long jobs hand back a pid for `check_command`. |
+| `check_command` | Gets the result of a command that was still running, even after utm-mcp has restarted. |
 | `read_guest_file` / `write_guest_file` | Reads or writes a text file inside the VM (UTF-8). |
 | `copy_to_guest` / `copy_from_guest` | Copies any file between your Mac and the VM: an installer in, a log or build out. |
-| `launch_app` | Windows: opens a program on the signed-in user's desktop, where you can see it and Claude can drive it. Use it to start the app you're testing. |
+| `launch_app` | Windows: opens a program on the signed-in user's desktop, where you can see it and Claude can drive it. Use it to start the app you're testing. Says whether it started, exited straight away (with its exit code) or couldn't be found. |
 | `get_vm_ip` | The VM's IP addresses, to reach a server running inside it. |
-| `create_vm` | Makes a new VM ready to install from an ISO, in UTM's storage or a folder you choose (an external drive, say). `windows11` sets it up like UTM's own Windows wizard: TPM 2.0, UEFI, NVMe disk, 3D-capable display, and UTM's guest tools mounted. `linux` and `other` too. |
+| `create_vm` | Makes a new VM ready to install from an ISO, in UTM's storage or a folder you choose (an external drive, say). `windows11` sets it up like UTM's own Windows wizard: TPM 2.0, UEFI, NVMe disk, 3D-capable display. **With a Windows ISO it installs hands-off:** a small setup disk holds an answer file that creates the account (`dev`, no password, unless you say otherwise), sets the language, keyboard and time zone (your Mac's unless you say otherwise) and skips every setup screen, then installs UTM's guest tools at first sign-in. With `start: true` it also starts the VM and presses the boot key, so `create_vm` then `wait_for_vm` until `agent` gives a ready Windows VM with no clicks. `gpu_3d` adds UTM's experimental 3D driver; `unattended: false` gives the by-hand install. |
 | `clone_vm` | Copies a stopped VM, disks and snapshots included, with its own UUID and MAC address. With a folder, the copy goes straight there. |
 | `configure_vm` | Changes a stopped VM's name, memory, CPU cores or notes, or grows its disk. |
 | `set_iso` | Puts an ISO in a stopped VM's CD/USB drive. |
@@ -100,11 +119,17 @@ utm-mcp talks to UTM through UTM's AppleScript dictionary, the same one `utmctl`
 
 Typing and clicking go through UTM's own input commands, never simulated key presses on your Mac (those can arrive in a VM as held-down keys and repeat). Text is turned into PC key codes for the guest's keyboard layout by utm-mcp itself, because UTM's own typing command uses your Mac's layout, and on a British Mac typing into a British Windows VM that swaps `"` and `@`.
 
-Files go in and out in small pieces. One guest-agent read much bigger than 16 KB stops the Windows guest agent answering until the VM restarts, so utm-mcp never asks for one.
+Files go in and out in small pieces. One guest-agent read much bigger than 16 KB, or a command printing more than about 20 KB, stops the Windows guest agent answering until the VM restarts. So utm-mcp never asks for one: a command's output goes to a file in the VM, which is read back in 12 KB pieces and then deleted.
+
+Text on screen is read with Apple's Vision framework on your Mac. The screenshot is enlarged first, because Windows' small interface text reads better that way.
+
+The hands-off Windows install uses an `Autounattend.xml` answer file, the standard Windows way of answering Setup. utm-mcp writes it, puts it on a small ISO made with `hdiutil` together with UTM's guest tools, and inserts that in the VM's second drive. The ISO stays in the VM's folder and goes when the VM is deleted.
 
 ## Privacy
 
-utm-mcp makes no network requests. It has no analytics or account. Screenshots are written to a temporary file, read and deleted straight away. Files only move between your Mac and a VM when you ask for it.
+utm-mcp makes no network requests. It has no analytics or account. (UTM downloads its own guest tools the first time a Windows VM needs them.) Screenshots are written to a temporary file, read and deleted straight away, and text on screen is read on your Mac, not by an online service. Files only move between your Mac and a VM when you ask for it.
+
+If you give a hands-off Windows install a password, it's stored in plain text in the answer file on the setup ISO in the VM's folder, which is how Windows Setup needs it. The default is no password.
 
 What it returns goes to your AI app, and from there to that app's model provider: VM names, statuses and, when asked, screenshots, command output and file contents from inside the VM. Don't ask for any of those from a VM holding something you wouldn't paste into the chat.
 

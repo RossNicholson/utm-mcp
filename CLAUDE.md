@@ -14,6 +14,10 @@ accept licence terms (Windows, guest tools) without asking.
 - Registered in Ross's Claude Code at user scope as `utm` → `.build/release/utm-mcp`
   (rebuild release after changes; new sessions pick it up).
 - Live test client: send JSON-RPC over stdio (initialize, notifications/initialized, tools/call).
+  The session scratchpad had `mcp_call.py` (takes "binary args" and a JSON list of [tool, args];
+  a leading "tools/list" lists tools); recreate it if gone.
+- Unit tests never touch real VMs; the Vision and hdiutil tests do run for real (fixture
+  `Tests/UTMKitTests/Fixtures/winver.png`).
 - Test VMs live in `/Volumes/t7ssd/DevTools/VMs` ("Windows 11 Dev" is Ross's; Windows 11 ARM,
   guest tools + experimental 3D driver, UK keyboard, user `dev` with no password).
 
@@ -56,21 +60,34 @@ accept licence terms (Windows, guest tools) without asking.
 - PowerShell run without a console writes errors as CLIXML on stderr: `plainCLIXML` converts it.
 - `get result` frees the guest process once it has exited: asking again gives "PID lld does not exist".
 - `make new virtual machine` removes displays and sound by default; give them in the record.
-- Guest tools do NOT install themselves on a fresh Windows from create_vm: run utm-guest-tools.exe
-  at the desktop (`/S` = silent, standard "DOD" display driver; the installer window offers 3D).
+- UTM's guest tools ISO has its own Autounattend.xml, but its first-logon step runs a fixed
+  `E:\utm-guest-tools.exe`, so on our VMs (other drive letter) the tools never installed. create_vm's
+  hands-off setup (Unattend.swift) builds its own ISO: guest tools + our answer file + a first-logon
+  script that finds its own drive. `/S` = silent with the display-only driver; the installer has no
+  switch for 3D (spice-nsis win-guest-tools.nsis: checkbox only), so gpu_3d adds viogpu3d with pnputil.
+- **UTM deletes files in a bundle's Data/ that no drive uses whenever it saves the settings**: the
+  setup ISO lives in the bundle's top folder instead.
 - Windows setup (OOBE) lists ignore typing; it offers a local account straight away here.
 - Windows won't let a launch_app window take focus: click it before typing.
 - Shutdown can take many minutes when Windows installs updates on the way down; never force it then.
 
 ## Where we left off
 
-0.8.0 (2026-11-27): roadmap steps 1-4 done (protected VMs; any amount of command output; wait_for_vm;
-find_text/wait_for_text/click by text). Working through ROADMAP.md one step at a time, live-testing
-each; next is step 5 (hands-off Windows install).
-Ross doesn't mind what happens to any VM (2026-11-27).
-Before that, 0.6.1: 27 tools (power, screenshots, snapshots, typing/keys/clicks, guest commands
-and files, launch_app, create/clone/configure/delete VMs, ISOs, guest tools). 40 unit tests.
-End-to-end test PASSED 2026-11-27: "MCP Win Test" created by create_vm on the T7 and Windows 11
-installed to the desktop only through MCP tools (then guest tools, run_command, copy, launch_app),
-then deleted. Also proven from a fresh `claude -p` session using the registered server. Then 1.0: signing, Homebrew tap, release
-notes (all need Ross's go-ahead).
+Working through ROADMAP.md one step at a time with Ross: build, unit-test, live-test on a real VM
+through the MCP, commit + tag, report, then wait for "carry on with step N".
+
+- 0.7.0 step 1 protected VMs (`--protect`, `--read-only`).
+- 0.7.1 step 2 any amount of command output (output through guest files).
+- 0.7.2 step 3 wait_for_vm (+ stop_vm guest-agent shutdown fallback, start_vm "already running").
+- 0.8.0 step 4 find_text / wait_for_text / click by text (Vision OCR); launch_app exit codes.
+- 0.9.0 step 5 hands-off Windows install (create_vm unattended + start) — IN PROGRESS 2026-11-27:
+  code + 76 unit tests done; live run on "MCP Auto Test" (T7, 6 GB, 64 GB) installing with no
+  clicks; still to check: desktop reached by itself, guest agent, account/keyboard/time zone,
+  setup log. Then a second run with gpu_3d (3D driver now goes in BEFORE the guest tools). Delete
+  the test VM after; commit + tag v0.9.0.
+- Next: step 6 sandbox runs and install_app.
+
+31 tools. Ross doesn't mind what happens to any VM, and anything may be installed in them
+(2026-11-27). 1.0 (signing, Homebrew tap, public repo) is approved but comes after the roadmap.
+Earlier: 0.6.1 end-to-end by-hand Windows install through MCP tools only, and a fresh `claude -p`
+session using the registered server, both passed.
