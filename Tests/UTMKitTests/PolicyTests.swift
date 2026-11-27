@@ -1,0 +1,50 @@
+import Testing
+@testable import UTMKit
+
+let dev = VirtualMachine(id: "922E5465-E21B-4263-910C-2A6A602048D7", name: "Windows 11 Dev", status: "started", backend: "qemu")
+let scratch = VirtualMachine(id: "11111111-2222-3333-4444-555555555555", name: "Scratch", status: "started", backend: "qemu")
+
+@Test func parsesProtectAndReadOnly() throws {
+    let policy = try Policy.parse(["--protect", "Windows 11 Dev", "--protect=ABC", "--read-only"])
+    #expect(policy == Policy(protected: ["Windows 11 Dev", "ABC"], readOnly: true))
+    #expect(try Policy.parse([]) == Policy())
+}
+
+@Test func protectNeedsAValue() {
+    #expect(throws: Policy.ParseError.missingValue("--protect")) { try Policy.parse(["--protect"]) }
+    #expect(throws: Policy.ParseError.missingValue("--protect")) { try Policy.parse(["--protect", "--read-only"]) }
+}
+
+@Test func protectedMatchesByNameOrID() {
+    #expect(Policy(protected: ["windows 11 DEV"]).isProtected(dev))
+    #expect(Policy(protected: ["922e5465-e21b-4263-910c-2a6a602048d7"]).isProtected(dev))
+    #expect(!Policy(protected: ["Windows"]).isProtected(dev))
+}
+
+@Test func protectedVMCanBeLookedAtNotChanged() throws {
+    let policy = Policy(protected: ["Windows 11 Dev"])
+    for tool in ["screenshot_vm", "list_snapshots", "read_guest_file", "copy_from_guest", "start_vm", "create_snapshot", "clone_vm"] {
+        try policy.check(tool, on: dev)
+    }
+    for tool in ["stop_vm", "suspend_vm", "restore_snapshot", "delete_snapshot", "overwrite_snapshot", "delete_vm",
+                 "configure_vm", "set_iso", "type_text", "press_keys", "click", "run_command", "write_guest_file",
+                 "copy_to_guest", "launch_app", "install_guest_tools", "rename_snapshot"] {
+        #expect(throws: ScriptError.self, "\(tool) should be refused") { try policy.check(tool, on: dev) }
+    }
+    // Other VMs are unaffected
+    try policy.check("delete_vm", on: scratch)
+}
+
+@Test func readOnlyOffersOnlyLookingTools() throws {
+    let policy = Policy(readOnly: true)
+    #expect(policy.offers("screenshot_vm"))
+    #expect(!policy.offers("create_vm"))
+    #expect(!policy.offers("start_vm"))
+    #expect(throws: ScriptError.self) { try policy.check("create_vm", on: nil) }
+    try policy.check("list_vms", on: nil)
+}
+
+@Test func refusalExplainsHowToChangeIt() {
+    let error = #expect(throws: ScriptError.self) { try Policy(protected: ["Windows 11 Dev"]).check("stop_vm", on: dev) }
+    #expect(error?.message.contains("--protect") == true)
+}

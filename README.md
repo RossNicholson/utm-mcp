@@ -42,6 +42,12 @@ claude mcp add --scope user utm -- /path/to/utm-mcp
 
 New Claude Code sessions pick it up. Then just ask: *"start my Windows VM and show me its screen"*.
 
+**Protecting a VM.** Add `--protect "VM name"` (or its UUID, repeatable) after the binary and Claude can look at that VM — screenshots, its snapshots, reading and copying files out — and start, snapshot or clone it, but can't stop, restore, delete, reconfigure, type into or run anything in it. `--read-only` limits every VM to looking. Claude can't change these: they're set where the server is started.
+
+```bash
+claude mcp add --scope user utm -- /path/to/utm-mcp --protect "Windows 11 Dev"
+```
+
 The first time, macOS asks whether your terminal (or Claude app) may control UTM. Say yes. If you said no, turn it back on in **System Settings → Privacy & Security → Automation**.
 
 Any app that speaks MCP over stdio can use it the same way: Claude Desktop, Cursor, VS Code and others. Point it at the `utm-mcp` binary.

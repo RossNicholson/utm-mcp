@@ -1,0 +1,45 @@
+# Roadmap
+
+One feature at a time: build it, unit-test it, test it live on a real VM through the MCP,
+commit, then move on. Order agreed with Ross on 2026-11-27.
+
+✅ works with UTM's scripting and the guest agent today · 🟡 needs extra pieces we build or bundle
+· 🔴 needs UTM itself to change
+
+## Next up, in order
+
+1. ✅ **Protected VMs** — VMs named at launch (`--protect`) can be looked at but not changed:
+   no stopping, restoring, deleting, typing or commands. Plus `--read-only` for everything.
+2. ✅ **Large command output** — check that big stdout doesn't jam the guest agent like a big file
+   read does; if it does, spool it to a file in the guest and read it in pieces.
+3. ✅ **wait_for_vm** — wait until a VM is running, its guest agent answers, or it has stopped.
+4. 🟡 **Find text on screen** — read screenshots with the Mac's Vision text recognition and return
+   where words are, so Claude can click "Install" by name. Plus **wait_for_text**.
+5. ✅ **Hands-off Windows install** — our own answer file on an ISO made with `hdiutil`: account,
+   UK keyboard and time zone, no first-run screens, guest tools with the 3D driver.
+6. ✅ **Sandbox runs and install_app** — snapshot, install an .msi/.exe/.msix silently, run, collect
+   results and logs, roll back.
+7. 🟡 **Run as the signed-in user** with output captured.
+8. ✅ **Shared folder** — a Mac folder visible inside the VM.
+9. 🟡 **Fast disposable copies** — linked clones on qcow2 backing files.
+10. 🟡 **Linux from cloud images** — Ubuntu Arm cloud image + cloud-init, ready in about a minute;
+    also the first live test of the Linux guest agent path.
+
+## Later
+
+- Crash evidence (dumps, WER, event log), graphics check (dxdiag summary), performance numbers.
+- Click by name with Windows UI Automation; zoom/crop screenshots; screen recording; visual diff;
+  paste via the guest clipboard.
+- Simple guest tools: processes, services, registry, files; copy whole folders; winget/apt installs;
+  one-tap Windows settings; inventory.
+- Port forwarding, network modes, USB devices, display/sound, serial console, export/import, move_vm.
+- Resource guard (RAM), disk tidy and compaction, auto-stop idle VMs, activity log.
+- MCP progress notifications, prompts, resources; menu bar companion in the house style.
+- macOS VMs on the Apple backend; ISO downloads; templates and recipes; remote debugging;
+  testing across several VMs; optional OpenSSH route and persistent PowerShell sessions.
+- 🔴 Scroll, drag, hover, clipboard read: need new UTM commands.
+
+## 1.0
+
+Signed and notarised with Ross's Developer ID, Homebrew tap formula, public repo (Ross said yes
+on 2026-11-27), README demo, GitHub release, MCP registry listing.

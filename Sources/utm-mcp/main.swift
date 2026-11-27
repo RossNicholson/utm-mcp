@@ -2,8 +2,18 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.6.1"
+let version = "0.7.0"
 let utm = UTM()
+
+/// --protect and --read-only, fixed for the life of the process so Claude can't change them.
+let policy: Policy = {
+    do {
+        return try Policy.parse(Array(CommandLine.arguments.dropFirst()))
+    } catch {
+        FileHandle.standardError.write(Data("utm-mcp: \(error)\n".utf8))
+        exit(2)
+    }
+}()
 
 // MARK: Tool definitions
 
@@ -414,9 +424,14 @@ func requireVM(_ arguments: [String: Value]?) throws -> VirtualMachine {
 }
 
 func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
+    let target = params.arguments?["vm"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+    try policy.check(params.name, on: try target.map { try utm.find($0) })
     switch params.name {
     case "list_vms":
-        return try json(try utm.listVMs())
+        struct Row: Encodable { let id, name, status, backend: String; let protected: Bool? }
+        return try json(try utm.listVMs().map {
+            Row(id: $0.id, name: $0.name, status: $0.status, backend: $0.backend, protected: policy.isProtected($0) ? true : nil)
+        })
 
     case "start_vm":
         let vm = try requireVM(params.arguments)
@@ -683,7 +698,7 @@ let server = Server(
 )
 
 await server.withMethodHandler(ListTools.self) { _ in
-    .init(tools: tools)
+    .init(tools: tools.filter { policy.offers($0.name) })
 }
 
 await server.withMethodHandler(CallTool.self) { params in
