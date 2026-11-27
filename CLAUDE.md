@@ -76,6 +76,15 @@ accept licence terms (Windows, guest tools) without asking.
   "virtio-ramfb" (non-GL) boots fine. create_vm uses virtio-ramfb-gl.
 - UTM AppleScript has no eject and rejects `source:missing value`; a removable drive record with no id
   (`{removable:true, interface:...}`) makes a new empty drive (ejectFinishedSetup does this).
+- as_user: SYSTEM script writes run.ps1 (+ command.ps1/in) into the user's own Temp folder
+  (C:\Users\<u>\AppData\Local\Temp\utm-mcp-<id>, inherits their ACL; C:\Windows\Temp isn't readable
+  by users), starts a one-off Interactive scheduled task `conhost.exe --headless powershell -File`
+  (no console window, checked), waits for the `code` file (written last via rename), prints out/err.
+- cmd reads its code page when it STARTS: `chcp 65001 & echo é` in the same /c line still writes
+  OEM 850 bytes. Runners set [Console]::OutputEncoding = UTF8 before starting the child instead.
+- Test-harness trap: every mcp_call.py run is a NEW server, so its first find_text/wait_for_text
+  pays the ~30 s Vision cold start (screenshot taken at t=0, result at t=30). The server now warms
+  Vision in the background at launch; long-lived sessions don't see this.
 - The FIRST Vision text recognition in a process takes ~30 s (measured 29 s, then 0.8 s): longer
   than the ~5 s boot prompt, so a cold server missed it and the VM fell to the UEFI shell (Ross saw
   it). startBootingFromCD warms Vision up before starting the VM, and if the firmware still falls
@@ -105,7 +114,11 @@ through the MCP, commit + tag, report, then wait for "carry on with step N".
   detected + silent on Windows 11 Dev; unknown exe, missing file, 1603 log excerpt; Mac-path copy;
   rollback on GPU VM and NVMe VM, collect-before-rollback, refusal when a collect file is missing.
   Also: long PowerShell via .ps1, Vision warm-up before boot key, install ISOs ejected after setup.
-- Next: step 7 run as the signed-in user.
+- 0.11.0 step 7 run_command as_user/elevated (2026-11-27). Live: whoami, HKCU, home folder, input,
+  exit codes, missing program, 100 KB output, still-running (259), WPF window on the desktop; on a
+  UAC-on VM normal = Medium (C:\Windows denied), elevated = High (allowed), no prompt.
+  Also fixed cmd output encoding for both paths. NOTE: Windows 11 Dev has UAC OFF (EnableLUA 0).
+- Next: step 8 shared folder.
 
 31 tools. Ross doesn't mind what happens to any VM, and anything may be installed in them
 (2026-11-27). 1.0 (signing, Homebrew tap, public repo) is approved but comes after the roadmap.

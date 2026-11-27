@@ -22,7 +22,7 @@ commit, then move on. Order agreed with Ross on 2026-11-27.
    tools; gpu_3d for the 3D driver.
 6. ✅ 0.10.0 **Sandbox runs and install_app** — snapshot, install an .msi/.exe/.msix silently, run, collect
    results and logs, roll back.
-7. 🟡 **Run as the signed-in user** with output captured.
+7. ✅ 0.11.0 **Run as the signed-in user** with output captured (run_command as_user, elevated).
 8. ✅ **Shared folder** — a Mac folder visible inside the VM.
 9. 🟡 **Fast disposable copies** — linked clones on qcow2 backing files.
 10. 🟡 **Linux from cloud images** — Ubuntu Arm cloud image + cloud-init, ready in about a minute;

@@ -88,6 +88,12 @@ extension UTM {
         return ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", utf16.base64EncodedString()]
     }
 
+    /// cmd writes text in the console's code page, the OEM one (850/437) unless it's changed, which
+    /// loses accents and anything outside it ("héllo ✓" came back as "h‚llo û"). It reads the code
+    /// page when it starts (a `chcp 65001 &` in the same command line doesn't help, seen live), so
+    /// runners set the console to UTF-8 before starting anything.
+    static let consoleUTF8 = "try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }"
+
     /// One argument quoted for a Windows command line (the rules CommandLineToArgvW and the C runtime use).
     static func windowsQuote(_ argument: String) -> String {
         if !argument.isEmpty && !argument.contains(where: { " \t\n\u{0B}\"".contains($0) }) { return argument }
@@ -126,6 +132,7 @@ extension UTM {
         func ps(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "''") + "'" }
         var lines = [
             "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'",
+            consoleUTF8,
             "$a = @{ FilePath = \(ps(child.path)); RedirectStandardOutput = \(ps(spool.stdout)); RedirectStandardError = \(ps(spool.stderr)); NoNewWindow = $true; PassThru = $true }",
         ]
         if !commandLine.isEmpty { lines.append("$a.ArgumentList = \(ps(commandLine))") }

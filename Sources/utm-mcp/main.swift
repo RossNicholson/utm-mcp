@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.10.0"
+let version = "0.11.0"
 let utm = UTM()
 
 /// --protect and --read-only, fixed for the life of the process so Claude can't change them.
@@ -208,7 +208,7 @@ let tools: [Tool] = [
     Tool(
         name: "run_command",
         title: "Run command in guest",
-        description: "Run a command inside the VM through its guest agent and return the exit code, stdout and stderr. Needs the VM running with UTM's guest tools (Windows) or qemu-guest-agent (Linux). On Windows it runs as SYSTEM in the background, not in the signed-in user's desktop session: it can't show windows, and per-user settings (HKCU, the user's profile) need type_text/press_keys instead. If it's still running after wait_seconds, you get its pid for check_command. Any amount of output is fine: it goes through a file in the guest, and past 60 KB the result says where the full output is.",
+        description: "Run a command inside the VM through its guest agent and return the exit code, stdout and stderr. Needs the VM running with UTM's guest tools (Windows) or qemu-guest-agent (Linux). On Windows it runs as SYSTEM in the background by default; with as_user it runs as the user signed in to the desktop instead (their profile, HKCU settings and per-user installs, and any windows it opens appear on their desktop), with output captured the same way. If it's still running after wait_seconds, you get its pid for check_command. Any amount of output is fine: it goes through a file in the guest, and past 60 KB the result says where the full output is.",
         inputSchema: schema([
             "vm": vmArgument(),
             "command": .object(["type": "string", "description": "The script or command line. With shell none, the executable's full path or a name on the guest's PATH."]),
@@ -220,6 +220,8 @@ let tools: [Tool] = [
             "arguments": .object(["type": "array", "items": .object(["type": "string"]), "description": "Arguments, only with shell none."]),
             "input": .object(["type": "string", "description": "Text to send to the command's standard input. In PowerShell read it with [Console]::In.ReadToEnd() ($input stays empty)."]),
             "wait_seconds": .object(["type": "integer", "minimum": 0, "maximum": 1800, "description": "How long to wait for it to finish. Defaults to 120."]),
+            "as_user": .object(["type": "boolean", "description": "Windows: run as the user signed in to the desktop instead of SYSTEM. Needs someone signed in (wait_for_vm until signed_in). Defaults to false."]),
+            "elevated": .object(["type": "boolean", "description": "With as_user: run as administrator, with no UAC prompt (the user must be an admin). Defaults to false."]),
         ], required: ["vm", "command", "shell"]),
         annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false)
     ),
@@ -784,8 +786,17 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
             throw ScriptError("arguments only works with shell none. Put them in the command instead.")
         }
         let wait = Double(max(0, min(1800, params.arguments?["wait_seconds"]?.intValue ?? 120)))
-        let result = try utm.run(try requireString(params.arguments, "command"), shell: shell, arguments: arguments,
-                                 input: params.arguments?["input"]?.stringValue, timeout: wait, in: vm)
+        let command = try requireString(params.arguments, "command")
+        let input = params.arguments?["input"]?.stringValue
+        let elevated = params.arguments?["elevated"]?.boolValue ?? false
+        if params.arguments?["as_user"]?.boolValue ?? false {
+            let result = try utm.runAsUser(command, shell: shell, arguments: arguments, input: input, elevated: elevated,
+                                           timeout: max(wait, 5), in: vm)
+            let stillRunning = result.exitCode == 259 && result.note != nil
+            return text(describe(result), isError: result.exited && result.exitCode != 0 && !stillRunning)
+        }
+        if elevated { throw ScriptError("elevated only works with as_user (commands without it already run as SYSTEM).") }
+        let result = try utm.run(command, shell: shell, arguments: arguments, input: input, timeout: wait, in: vm)
         return text(describe(result), isError: result.exited && result.exitCode != 0)
 
     case "check_command":
@@ -982,6 +993,10 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 }
 
 // MARK: Server
+
+// The first text recognition in a process takes ~30 s while macOS loads Vision's models, so a
+// first find_text/wait_for_text would miss short-lived screens. Load them now, in the background.
+DispatchQueue.global(qos: .utility).async { ScreenReader.warmUp() }
 
 let server = Server(
     name: "utm-mcp",

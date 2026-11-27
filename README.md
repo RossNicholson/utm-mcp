@@ -93,7 +93,7 @@ Language, keyboard and time zone follow your Mac unless you say otherwise (`loca
 | `type_text` | Types text into whatever has focus in the VM. Set `layout` to the guest's keyboard (`us` or `gb`) and every symbol comes out right, whatever your Mac's own layout is. |
 | `press_keys` | Presses keys and combinations in order: `win+r`, `ctrl+shift+esc`, `alt+f4`, `f5`, `down`, `enter`… |
 | `click` | Clicks (or double-clicks, or right-clicks) at a point, in the pixels of `screenshot_vm`'s image, or on text: `"text": "Install"` finds the words on screen and clicks them. If they appear more than once it lists them so Claude can pick one. |
-| `run_command` | Runs a command inside the VM with PowerShell, cmd, `sh` or directly, and returns the exit code and output. Any amount of output is fine; past 60 KB it says where the full output is in the VM. Long jobs hand back a pid for `check_command`. |
+| `run_command` | Runs a command inside the VM with PowerShell, cmd, `sh` or directly, and returns the exit code and output. On Windows it runs as SYSTEM by default, or with `as_user` as the person signed in to the desktop (their settings and profile, and any windows appear on their screen), with `elevated` for admin rights without a UAC prompt. Any amount of output is fine; past 60 KB it says where the full output is in the VM. Long jobs hand back a pid for `check_command`. |
 | `check_command` | Gets the result of a command that was still running, even after utm-mcp has restarted. |
 | `read_guest_file` / `write_guest_file` | Reads or writes a text file inside the VM (UTF-8). |
 | `copy_to_guest` / `copy_from_guest` | Copies any file between your Mac and the VM: an installer in, a log or build out. |
@@ -114,7 +114,7 @@ VMs and snapshots can be named by name (any capitalisation) or UUID. If a name d
 
 **Snapshots and 3D graphics:** UTM can't snapshot a running VM that uses GPU acceleration (for example Windows with the experimental DirectX driver). Stop it first; `create_snapshot` says so if you forget. Snapshots of a stopped VM hold only its disks, so restoring one boots the VM rather than resuming it.
 
-The guest tools (`run_command` to `get_vm_ip`) need the VM running with a guest agent: UTM's guest tools on Windows, `qemu-guest-agent` on Linux. On Windows, commands run as SYSTEM in the background, so they can't open windows on your desktop or change your own user's settings; use `launch_app` and the typing and clicking tools for those.
+The guest tools (`run_command` to `get_vm_ip`) need the VM running with a guest agent: UTM's guest tools on Windows, `qemu-guest-agent` on Linux. On Windows, commands run as SYSTEM in the background unless you ask for `as_user`, which runs them as the signed-in user through a one-off scheduled task in their session, with no console window, and still returns the output.
 
 ## How it works
 
