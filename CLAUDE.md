@@ -128,7 +128,13 @@ through the MCP, commit + tag, report, then wait for "carry on with step N".
   Unicode, 139 MB/s Mac->VM and 360 MB/s VM->Mac (500 MB, hash matched), remount, custom mount
   point, non-empty mount point refused, unshare removes share/account/firewall and keeps files,
   re-share after a VM restart clears the stale mount.
-- Next: step 9 linked clones.
+- 0.13.0 step 9 fast copies (2026-11-27): clone_vm defaults to the original's folder, so UTM's export
+  is an APFS clone (FileManager copy -> clonefile): 40 GB VM in <2s, 0 MB; 1 GB written in the copy
+  used 1.1 GB. Same-volume check via statfs f_fsid + "apfs"; other drives = full copy, free space
+  checked. qcow2 backing files dropped: APFS clones are instant AND independent of the original.
+  UTM's own `duplicate` (old default) copied into UTM's storage on the internal drive (full copy).
+  A Windows clone keeps the original's computer name.
+- Next: step 10 Linux cloud images.
 
 31 tools. Ross doesn't mind what happens to any VM, and anything may be installed in them
 (2026-11-27). 1.0 (signing, Homebrew tap, public repo) is approved but comes after the roadmap.

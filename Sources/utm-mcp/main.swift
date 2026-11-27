@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.12.0"
+let version = "0.13.0"
 let utm = UTM()
 
 /// --protect and --read-only, fixed for the life of the process so Claude can't change them.
@@ -331,11 +331,11 @@ let tools: [Tool] = [
     Tool(
         name: "clone_vm",
         title: "Clone VM",
-        description: "Copy a stopped VM, disks and snapshots included, under a new name with its own UUID and MAC address. With folder, the copy goes straight there. Big VMs take a while. Removable media (ISOs) aren't carried over.",
+        description: "Copy a stopped VM, disks and snapshots included, under a new name with its own UUID and MAC address. By default the copy goes next to the original: on an APFS drive (the Mac's own, and most Mac-formatted drives) that's an instant clone that shares unchanged data with the original, so even a big VM copies in seconds and uses almost no space until the copy changes, which makes throwaway copies cheap (delete_vm when done). The copy doesn't depend on the original afterwards. A folder on another drive means a full copy (checked against free space first). Removable media (ISOs) aren't carried over. A Windows copy keeps the original's computer name.",
         inputSchema: schema([
             "vm": vmArgument(),
             "name": .object(["type": "string", "description": "Name for the copy."]),
-            "folder": .object(["type": "string", "description": "Folder on the Mac for the copy. Omit to use UTM's own storage."]),
+            "folder": .object(["type": "string", "description": "Folder on the Mac for the copy. Omit to put it next to the original (instant on APFS)."]),
         ], required: ["vm", "name"]),
         annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
     ),
@@ -980,9 +980,12 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 
     case "clone_vm":
         let vm = try requireVM(params.arguments)
-        let copy = try utm.clone(vm, as: try requireString(params.arguments, "name"), toFolder: try optionalHostPath(params.arguments, "folder"))
-        let path = (try? utm.bundlePath(of: copy)) ?? "UTM's storage"
-        return text("Cloned \(vm.name) as \(copy.name) (\(copy.id)) at \(path).")
+        let done = try utm.clone(vm, as: try requireString(params.arguments, "name"), toFolder: try optionalHostPath(params.arguments, "folder"))
+        let took = done.seconds < 2 ? "under 2s" : "\(done.seconds)s"
+        let cost = done.copyOnWrite
+            ? "It's an APFS clone (\(took)): it shares its \(Volumes.gigabytes(done.size)) of unchanged data with \(vm.name), so it only takes space for what changes in it. delete_vm gets rid of it."
+            : "It's a full copy (\(Volumes.gigabytes(done.size)), \(took)), on a different drive from \(vm.name) or one that isn't APFS."
+        return text("Cloned \(vm.name) as \(done.vm.name) (\(done.vm.id)) at \(done.path)/. \(cost)")
 
     case "delete_vm":
         let vm = try requireVM(params.arguments)

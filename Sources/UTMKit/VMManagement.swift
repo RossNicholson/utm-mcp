@@ -240,21 +240,22 @@ extension UTM {
 
     /// Copies a VM with a new name (new UUID and MAC address). With a folder, the copy is made there
     /// directly, so a big VM is never copied through UTM's own storage first.
-    public func clone(_ vm: VirtualMachine, as name: String, toFolder folder: String? = nil) throws -> VirtualMachine {
+    /// Copies a stopped VM under a new name. By default the copy goes next to the original, so on
+    /// APFS it's an instant clone that shares unchanged data with it (see CloneResult).
+    public func clone(_ vm: VirtualMachine, as name: String, toFolder folder: String? = nil) throws -> CloneResult {
         guard vm.status == "stopped" else { throw ScriptError("\(vm.name) has to be stopped to clone it.") }
-        if try listVMs().contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+        if try listVMs().contains(where: { $0.id != vm.id && $0.name.caseInsensitiveCompare(name) == .orderedSame }) || vm.name.caseInsensitiveCompare(name) == .orderedSame {
             throw ScriptError("UTM already has a VM called \"\(name)\". Pick another name.")
         }
-        guard let folder else {
-            // UTM's duplicate makes the copy but doesn't return it, so find it by name afterwards.
-            _ = try runner.run(tell(vm, """
-                with timeout of 3600 seconds
-                        duplicate vm with properties {configuration:{name:\(appleScriptLiteral(name))}}
-                    end timeout
-                """))
-            return try find(name)
-        }
+        let source = try bundlePath(of: vm)
+        let folder = folder ?? ((source as NSString).deletingLastPathComponent as String)
         try checkFolder(folder, for: name)
+        let size = Volumes.allocatedSize(of: source)
+        let copyOnWrite = Volumes.sameAPFSVolume(source, folder)
+        if !copyOnWrite, let free = Volumes.freeSpace(at: folder), free < size + 2_000_000_000 {
+            throw ScriptError("\(folder) is on a different drive from \(vm.name), so the copy would be a full \(Volumes.gigabytes(size)), but it has only \(Volumes.gigabytes(free)) free. Leave folder out to copy it next to the original (instant, on APFS), or free some space.")
+        }
+        let started = Date()
         let bundle = (folder as NSString).appendingPathComponent(name + ".utm")
         _ = try runner.run(tell(vm, """
             with timeout of 3600 seconds
@@ -263,7 +264,9 @@ extension UTM {
             """))
         let newID = try Self.makeIndependentCopy(atBundle: bundle, name: name)
         try register(bundle: bundle)
-        return try waitForVM(id: newID, at: bundle)
+        let copy = try waitForVM(id: newID, at: bundle)
+        return CloneResult(vm: copy, path: bundle, seconds: Int(Date().timeIntervalSince(started).rounded()),
+                           copyOnWrite: copyOnWrite, size: size)
     }
 
     /// Gives an exported copy its own identity, as UTM's clone does: new UUID, name and MAC addresses.

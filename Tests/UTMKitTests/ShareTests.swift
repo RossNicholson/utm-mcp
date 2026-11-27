@@ -39,3 +39,16 @@ import Testing
 @Test func findsNothingMountedForAnUnknownShare() {
     #expect(UTM.mountPoint(of: "no such share \(UUID())") == nil)
 }
+
+@Test func clonesOnOneAPFSVolumeAreCopyOnWrite() {
+    let temp = FileManager.default.temporaryDirectory.path
+    #expect(Volumes.fileSystemType(of: temp) == "apfs")
+    #expect(Volumes.sameAPFSVolume(temp, NSHomeDirectory()) == (Volumes.statfsOf(temp)?.f_fsid.val.0 == Volumes.statfsOf(NSHomeDirectory())?.f_fsid.val.0))
+    #expect(Volumes.sameAPFSVolume(temp, temp))
+    #expect(!Volumes.sameAPFSVolume(temp, "/dev"))  // devfs
+}
+
+@Test func sizesReadPlainly() {
+    #expect(Volumes.gigabytes(38_400_000_000) == "38 GB")
+    #expect(Volumes.gigabytes(1_150_000_000) == "1.1 GB")
+}
