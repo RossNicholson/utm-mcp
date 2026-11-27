@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/icon.png" alt="utm-mcp icon: a smiling computer waving, with a second VM window behind it" width="128" height="128">
+</p>
+
 <h1 align="center">utm-mcp</h1>
 
 <p align="center">
