@@ -1,0 +1,248 @@
+import Foundation
+
+/// How run_command starts the command in the guest.
+public enum GuestShell: String, CaseIterable, Sendable {
+    /// Windows PowerShell, with the script passed as -EncodedCommand so no quoting can break it.
+    case powershell
+    /// Windows cmd.exe /c
+    case cmd
+    /// /bin/sh -c on Linux and other Unix guests.
+    case sh
+    /// `command` is the executable itself, with `arguments` passed as they are.
+    case none
+}
+
+public struct GuestCommandResult: Equatable, Sendable, Codable {
+    public let pid: Int
+    public let exited: Bool
+    public let exitCode: Int?
+    public let stdout: String
+    public let stderr: String
+}
+
+extension UTM {
+    /// Executable and arguments for a command in a shell.
+    static func invocation(_ command: String, shell: GuestShell, arguments: [String]) -> (path: String, arguments: [String]) {
+        switch shell {
+        case .powershell:
+            // UTF-8 output and no progress bars, which PowerShell otherwise writes to stderr as CLIXML.
+            // The user's script runs as its own script block so error messages quote only their code.
+            let quoted = command.replacingOccurrences(of: "'", with: "''")
+            let script = "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; . ([ScriptBlock]::Create('\(quoted)'))"
+            var utf16 = Data()
+            for unit in script.utf16 { utf16.append(contentsOf: [UInt8(unit & 0xFF), UInt8(unit >> 8)]) }
+            return ("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", utf16.base64EncodedString()])
+        case .cmd:
+            return ("cmd.exe", ["/d", "/s", "/c", command])
+        case .sh:
+            return ("/bin/sh", ["-c", command])
+        case .none:
+            return (command, arguments)
+        }
+    }
+
+    /// Runs a command through the guest agent and waits up to `timeout` seconds for it to finish.
+    public func run(_ command: String, shell: GuestShell, arguments: [String] = [], input: String? = nil,
+                    timeout: TimeInterval, in vm: VirtualMachine) throws -> GuestCommandResult {
+        let (path, args) = Self.invocation(command, shell: shell, arguments: arguments)
+        let argList = args.isEmpty ? "" : " with arguments {\(args.map(appleScriptLiteral).joined(separator: ", "))}"
+        let stdin = input.map { " using input \(appleScriptLiteral(Data($0.utf8).base64EncodedString())) base64 encoding true" } ?? ""
+        let output = try guestScript(vm, timeout: timeout + 60, """
+            set p to execute vm at \(appleScriptLiteral(path))\(argList)\(stdin) output capturing true
+                    set pid to id of p
+                    \(Self.pollScript(timeout: timeout))
+            """)
+        return try Self.parseResult(output)
+    }
+
+    /// Checks on a command that was still running when run_command returned.
+    public func commandResult(pid: Int, timeout: TimeInterval, in vm: VirtualMachine) throws -> GuestCommandResult {
+        let output: String
+        do {
+            output = try guestScript(vm, timeout: timeout + 60, """
+            set pid to \(pid)
+                    set p to guest process id pid of vm
+                    \(Self.pollScript(timeout: timeout))
+            """)
+        } catch let error as ScriptError where error.message.contains("does not exist") {
+            throw ScriptError("The guest has no command with pid \(pid) waiting. Its result was already returned once (the guest forgets it then), or the VM restarted. (\(error.message))")
+        }
+        return try Self.parseResult(output)
+    }
+
+    /// Polls `p` until it exits or `timeout` passes, then returns pid, exited, exit code, stdout, stderr (base64).
+    static func pollScript(timeout: TimeInterval) -> String {
+        """
+        set deadline to (current date) + \(Int(timeout.rounded(.up)))
+                set r to get result p
+                repeat while not (exited of r) and (current date) < deadline
+                    delay 0.25
+                    set r to get result p
+                end repeat
+                set code to ""
+                try
+                    set code to (exit code of r) as text
+                end try
+                set out to ""
+                try
+                    set out to output data of r
+                end try
+                set err to ""
+                try
+                    set err to error data of r
+                end try
+                return (pid as text) & tab & ((exited of r) as text) & tab & code & tab & out & tab & err
+        """
+    }
+
+    static func parseResult(_ output: String) throws -> GuestCommandResult {
+        let p = output.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+        guard p.count == 5, let pid = Int(p[0]) else {
+            throw ScriptError("Unexpected reply from UTM: \(output.prefix(200))")
+        }
+        return GuestCommandResult(pid: pid, exited: p[1] == "true", exitCode: Int(p[2]),
+                                  stdout: decodeGuestText(p[3]), stderr: decodeGuestText(p[4]))
+    }
+
+    /// Base64 from the guest agent as text: UTF-8 if it is, otherwise Windows-1252 (cmd's usual output).
+    static func decodeGuestText(_ base64: String) -> String {
+        guard let data = Data(base64Encoded: base64), !data.isEmpty else { return "" }
+        let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252) ?? String(decoding: data, as: UTF8.self)
+        return plainCLIXML(text).replacingOccurrences(of: "\r\n", with: "\n")
+    }
+
+    /// PowerShell without a console writes errors as CLIXML ("#< CLIXML" then <Objs>…). Returns the plain text.
+    static func plainCLIXML(_ text: String) -> String {
+        guard let start = text.range(of: "#< CLIXML") else { return text }
+        let before = String(text[..<start.lowerBound])
+        let xml = String(text[start.upperBound...])
+        var lines = ""
+        // Each <S S="Error">…</S> (or Warning, Verbose…) holds a piece of text
+        let pattern = try! NSRegularExpression(pattern: "<S S=\"[A-Za-z]+\">(.*?)</S>", options: [.dotMatchesLineSeparators])
+        for match in pattern.matches(in: xml, range: NSRange(xml.startIndex..., in: xml)) {
+            guard let range = Range(match.range(at: 1), in: xml) else { continue }
+            lines += String(xml[range])
+        }
+        // Progress records (<Obj S="progress">) carry no <S> text and are dropped.
+        let unescaped = unescapeCLIXML(lines)
+        return before + unescaped
+    }
+
+    static func unescapeCLIXML(_ text: String) -> String {
+        var out = text
+        // _xHHHH_ escapes, e.g. _x000D__x000A_ for a line break
+        let escape = try! NSRegularExpression(pattern: "_x([0-9A-Fa-f]{4})_")
+        while let match = escape.firstMatch(in: out, range: NSRange(out.startIndex..., in: out)),
+              let whole = Range(match.range, in: out), let hex = Range(match.range(at: 1), in: out),
+              let scalar = UInt32(out[hex], radix: 16).flatMap(Unicode.Scalar.init) {
+            out.replaceSubrange(whole, with: String(Character(scalar)))
+        }
+        for (entity, char) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&amp;", "&")] {
+            out = out.replacingOccurrences(of: entity, with: char)
+        }
+        return out
+    }
+
+    // MARK: Files
+
+    /// Guest agent reads and writes are done in pieces this big. A single read much over 16 KB
+    /// hangs the Windows guest agent until the VM restarts (UTM 5.0.9), and a multiple of 3 keeps
+    /// each piece's base64 free of padding so the pieces join up.
+    static let chunkSize = 12_288
+
+    /// Reads a guest file, up to `maxBytes` (plus one byte, so callers can tell it was cut).
+    public func readGuestFile(_ path: String, maxBytes: Int, in vm: VirtualMachine) throws -> Data {
+        let output = try guestScript(vm, timeout: 600, """
+            set f to open file vm at \(appleScriptLiteral(path)) for reading
+                    set out to ""
+                    set total to 0
+                    try
+                        repeat
+                            set piece to read f for length \(Self.chunkSize) base64 encoding true closing false
+                            if piece is "" then exit repeat
+                            set out to out & piece
+                            set total to total + \(Self.chunkSize)
+                            if total > \(maxBytes) then exit repeat
+                        end repeat
+                    on error message
+                        close f
+                        error message
+                    end try
+                    close f
+                    return out
+            """)
+        guard let data = Data(base64Encoded: output) else {
+            throw ScriptError("UTM returned something that isn't base64 for \(path).")
+        }
+        return data
+    }
+
+    public func writeGuestFile(_ path: String, data: Data, append: Bool, in vm: VirtualMachine) throws {
+        var pieces: [String] = []
+        var index = 0
+        repeat {
+            let end = min(index + Self.chunkSize, data.count)
+            pieces.append(appleScriptLiteral(data[index ..< end].base64EncodedString()))
+            index = end
+        } while index < data.count
+        let writes = data.isEmpty ? "" : pieces.map { "write f with data \($0) base64 encoding true closing false" }
+            .joined(separator: "\n                ")
+        _ = try guestScript(vm, timeout: 600, """
+            set f to open file vm at \(appleScriptLiteral(path)) for \(append ? "appending" : "writing")
+                    try
+                        \(writes)
+                    on error message
+                        close f
+                        error message
+                    end try
+                    close f
+            """)
+    }
+
+    /// Copies a file from the Mac into the guest.
+    public func copyToGuest(hostPath: String, guestPath: String, in vm: VirtualMachine) throws {
+        guard FileManager.default.fileExists(atPath: hostPath) else {
+            throw ScriptError("No file at \(hostPath) on the Mac.")
+        }
+        _ = try guestScript(vm, timeout: 3600, """
+            set f to open file vm at \(appleScriptLiteral(guestPath)) for writing
+                    push f from POSIX file \(appleScriptLiteral(hostPath))
+            """)
+    }
+
+    /// Copies a file from the guest to the Mac.
+    public func copyFromGuest(guestPath: String, hostPath: String, in vm: VirtualMachine) throws {
+        let folder = (hostPath as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        // UTM opens the destination for writing, so it has to exist; start it empty.
+        guard FileManager.default.createFile(atPath: hostPath, contents: nil) else {
+            throw ScriptError("Couldn't create \(hostPath) on the Mac.")
+        }
+        _ = try guestScript(vm, timeout: 3600, """
+            set f to open file vm at \(appleScriptLiteral(guestPath)) for reading
+                    pull f to POSIX file \(appleScriptLiteral(hostPath))
+            """)
+    }
+
+    /// The guest's IP addresses, IPv4 first.
+    public func ipAddresses(of vm: VirtualMachine) throws -> [String] {
+        let output = try guestScript(vm, timeout: 60, """
+            set AppleScript's text item delimiters to linefeed
+                    return (query ip vm) as text
+            """)
+        return output.split(whereSeparator: \.isNewline).map(String.init)
+    }
+
+    /// Runs guest-agent AppleScript, turning "agent not running" errors into advice.
+    func guestScript(_ vm: VirtualMachine, timeout: TimeInterval, _ body: String) throws -> String {
+        do {
+            return try runner.run(tell(vm, """
+                with timeout of \(Int(timeout.rounded(.up))) seconds
+                        \(body)
+                    end timeout
+                """))
+        } catch let error as ScriptError where error.message.localizedCaseInsensitiveContains("guest agent") {
+            throw ScriptError("\(vm.name)'s guest agent isn't answering. It needs the VM running with UTM's guest tools (Windows) or qemu-guest-agent (Linux) installed, and it takes a minute after boot. (\(error.message))")
+        }
+    }
+}

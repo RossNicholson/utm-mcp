@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.2.0"
+let version = "0.4.0"
 let utm = UTM()
 
 // MARK: Tool definitions
@@ -121,6 +121,133 @@ let tools: [Tool] = [
         inputSchema: schema(["vm": vmArgument(), "snapshot": snapshotArgument()], required: ["vm", "snapshot"]),
         annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false)
     ),
+    Tool(
+        name: "type_text",
+        title: "Type text",
+        description: "Type text into the VM as if on its keyboard, into whatever has focus. Newlines press Enter and tabs press Tab. Set layout to the guest's keyboard layout (us or gb) so symbols like \" @ # \\ come out right. Only characters on that layout's keys work; for anything else write a file with write_guest_file. Take a screenshot_vm afterwards to check.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "text": .object(["type": "string", "description": "The text to type."]),
+            "layout": .object([
+                "type": "string",
+                "enum": .array(KeyboardLayout.allCases.map { .string($0.rawValue) }),
+                "description": "The guest OS's keyboard layout: us (default) or gb (UK).",
+            ]),
+        ], required: ["vm", "text"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
+    ),
+    Tool(
+        name: "press_keys",
+        title: "Press keys",
+        description: "Press keys or key combinations in the VM, in order, e.g. [\"win+r\"], [\"ctrl+shift+esc\"], [\"alt+f4\"], [\"down\", \"down\", \"enter\"], [\"ctrl+alt+delete\"]. win is the Windows/Super key. Names: letters, digits, f1-f12, enter, esc, tab, space, backspace, delete, insert, home, end, pageup, pagedown, up, down, left, right, menu, printscreen, minus, equals, comma, period, slash, semicolon, quote, backtick, backslash, leftbracket, rightbracket; modifiers ctrl, shift, alt, win.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "keys": .object([
+                "type": "array",
+                "items": .object(["type": "string"]),
+                "description": "Combinations to press one after another, each like ctrl+c.",
+            ]),
+        ], required: ["vm", "keys"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
+    ),
+    Tool(
+        name: "click",
+        title: "Click",
+        description: "Click the mouse at a point on the VM's screen, in the pixel coordinates of screenshot_vm's image (its size is given with each screenshot). count 2 double-clicks.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "x": .object(["type": "integer", "minimum": 0, "description": "Pixels from the left of the screenshot."]),
+            "y": .object(["type": "integer", "minimum": 0, "description": "Pixels from the top of the screenshot."]),
+            "button": .object([
+                "type": "string",
+                "enum": .array(MouseButton.allCases.map { .string($0.rawValue) }),
+                "description": "left (default), right or middle.",
+            ]),
+            "count": .object(["type": "integer", "minimum": 1, "maximum": 3, "description": "1 (default), 2 for a double-click, 3 for a triple-click."]),
+        ], required: ["vm", "x", "y"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
+    ),
+    Tool(
+        name: "run_command",
+        title: "Run command in guest",
+        description: "Run a command inside the VM through its guest agent and return the exit code, stdout and stderr. Needs the VM running with UTM's guest tools (Windows) or qemu-guest-agent (Linux). On Windows it runs as SYSTEM in the background, not in the signed-in user's desktop session: it can't show windows, and per-user settings (HKCU, the user's profile) need type_text/press_keys instead. If it's still running after wait_seconds, you get its pid for check_command.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "command": .object(["type": "string", "description": "The script or command line. With shell none, the executable's full path or a name on the guest's PATH."]),
+            "shell": .object([
+                "type": "string",
+                "enum": .array(GuestShell.allCases.map { .string($0.rawValue) }),
+                "description": "powershell or cmd on Windows, sh on Linux, none to run an executable directly with arguments.",
+            ]),
+            "arguments": .object(["type": "array", "items": .object(["type": "string"]), "description": "Arguments, only with shell none."]),
+            "input": .object(["type": "string", "description": "Text to send to the command's standard input."]),
+            "wait_seconds": .object(["type": "integer", "minimum": 0, "maximum": 1800, "description": "How long to wait for it to finish. Defaults to 120."]),
+        ], required: ["vm", "command", "shell"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false)
+    ),
+    Tool(
+        name: "check_command",
+        title: "Check command",
+        description: "Get the result of a run_command that was still running, by its pid. Waits up to wait_seconds for it to finish. Once a finished result has been returned, the guest forgets the pid.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "pid": .object(["type": "integer", "description": "The pid run_command gave."]),
+            "wait_seconds": .object(["type": "integer", "minimum": 0, "maximum": 1800, "description": "How long to wait. Defaults to 60."]),
+        ], required: ["vm", "pid"]),
+        annotations: .init(readOnlyHint: true, openWorldHint: false)
+    ),
+    Tool(
+        name: "read_guest_file",
+        title: "Read guest file",
+        description: "Read a text file inside the VM through the guest agent, e.g. C:\\Users\\dev\\Desktop\\log.txt or /var/log/syslog. For binary files use copy_from_guest.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "path": .object(["type": "string", "description": "Full path inside the guest."]),
+            "max_bytes": .object(["type": "integer", "minimum": 1, "maximum": 4_000_000, "description": "Stop after this many bytes. Defaults to 200000."]),
+        ], required: ["vm", "path"]),
+        annotations: .init(readOnlyHint: true, openWorldHint: false)
+    ),
+    Tool(
+        name: "write_guest_file",
+        title: "Write guest file",
+        description: "Write text to a file inside the VM through the guest agent, replacing it (or appending with append true). The folder must exist. Text is written as UTF-8 exactly as given (use \\r\\n yourself if a Windows tool needs it).",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "path": .object(["type": "string", "description": "Full path inside the guest."]),
+            "content": .object(["type": "string", "description": "The text to write."]),
+            "append": .object(["type": "boolean", "description": "Add to the end instead of replacing. Defaults to false."]),
+        ], required: ["vm", "path", "content"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false)
+    ),
+    Tool(
+        name: "copy_to_guest",
+        title: "Copy file to guest",
+        description: "Copy a file from this Mac into the VM, e.g. an installer or a build to test. Replaces the guest file if it exists. The guest folder must exist.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "host_path": .object(["type": "string", "description": "Path of the file on the Mac (~ is allowed)."]),
+            "guest_path": .object(["type": "string", "description": "Full destination path inside the guest, including the file name."]),
+        ], required: ["vm", "host_path", "guest_path"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false)
+    ),
+    Tool(
+        name: "copy_from_guest",
+        title: "Copy file from guest",
+        description: "Copy a file from the VM to this Mac, e.g. a log, crash dump or build output. Replaces the Mac file if it exists and creates its folder if needed.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "guest_path": .object(["type": "string", "description": "Full path of the file inside the guest."]),
+            "host_path": .object(["type": "string", "description": "Destination on the Mac, including the file name (~ is allowed)."]),
+        ], required: ["vm", "guest_path", "host_path"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false)
+    ),
+    Tool(
+        name: "get_vm_ip",
+        title: "Get VM IP addresses",
+        description: "The VM's IP addresses, IPv4 first, from its guest agent. Use them to reach a server running in the guest from the Mac.",
+        inputSchema: schema(["vm": vmArgument()], required: ["vm"]),
+        annotations: .init(readOnlyHint: true, openWorldHint: false)
+    ),
 ]
 
 // MARK: Tool calls
@@ -145,6 +272,47 @@ func requireString(_ arguments: [String: Value]?, _ key: String) throws -> Strin
 
 func requireSnapshot(_ arguments: [String: Value]?, of vm: VirtualMachine) throws -> Snapshot {
     try utm.findSnapshot(try requireString(arguments, "snapshot"), of: vm)
+}
+
+func requireInt(_ arguments: [String: Value]?, _ key: String) throws -> Int {
+    guard let value = arguments?[key]?.intValue ?? arguments?[key]?.doubleValue.map({ Int($0) }) else {
+        throw ScriptError("Missing the \(key) argument (a whole number).")
+    }
+    return value
+}
+
+func hostPath(_ arguments: [String: Value]?, _ key: String) throws -> String {
+    let path = (try requireString(arguments, key) as NSString).expandingTildeInPath
+    guard path.hasPrefix("/") else { throw ScriptError("\(key) must be a full path on the Mac, like ~/Downloads/app.exe.") }
+    return path
+}
+
+func describe(_ result: GuestCommandResult) -> String {
+    var lines: [String] = []
+    if result.exited {
+        lines.append("Exit code: \(result.exitCode.map(String.init) ?? "none (ended abnormally)")")
+    } else {
+        lines.append("Still running (pid \(result.pid)). Use check_command with this pid for the result.")
+    }
+    if !result.stdout.isEmpty { lines.append("stdout:\n" + clip(result.stdout)) }
+    if !result.stderr.isEmpty { lines.append("stderr:\n" + clip(result.stderr)) }
+    if result.exited && result.stdout.isEmpty && result.stderr.isEmpty { lines.append("(no output)") }
+    return lines.joined(separator: "\n\n")
+}
+
+/// Keeps replies a sensible size: the start and end of very long output.
+func clip(_ text: String, limit: Int = 60_000) -> String {
+    guard text.count > limit else { return text }
+    let half = limit / 2
+    return text.prefix(half) + "\n\n[… \(text.count - limit) characters cut …]\n\n" + text.suffix(half)
+}
+
+/// Width and height from a PNG's IHDR chunk.
+func pngSize(_ data: Data) -> (Int, Int)? {
+    guard data.count > 24 else { return nil }
+    let bytes = [UInt8](data.prefix(24))
+    func int(_ at: Int) -> Int { bytes[at..<at + 4].reduce(0) { $0 << 8 | Int($1) } }
+    return (int(16), int(20))
 }
 
 func requireVM(_ arguments: [String: Value]?) throws -> VirtualMachine {
@@ -174,9 +342,17 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         try utm.stop(vm, method: method)
         let wait = Double(max(0, min(600, params.arguments?["wait_seconds"]?.intValue ?? 90)))
         if wait == 0 { return text("Asked \(vm.name) to stop (\(method.rawValue)). Check with list_vms.") }
-        let now = try utm.wait(for: vm, status: "stopped", timeout: wait)
+        var now = try utm.wait(for: vm, status: "stopped", timeout: method == .request ? min(wait, 15) : wait)
+        var askedAgain = false
+        if method == .request && now.status == "started" && wait > 15 {
+            // An idle guest often takes the first ACPI power button press as "wake the display"
+            // (Windows does, seen live), so ask once more before waiting out the rest.
+            try utm.stop(vm, method: .request)
+            askedAgain = true
+            now = try utm.wait(for: vm, status: "stopped", timeout: wait - 15)
+        }
         return text(now.status == "stopped"
-            ? "Stopped \(vm.name) (\(method.rawValue))."
+            ? "Stopped \(vm.name) (\(method.rawValue)\(askedAgain ? ", sent twice: the first went unanswered" : ""))."
             : "Asked \(vm.name) to stop (\(method.rawValue)), but after \(Int(wait))s it's \(now.status). The guest may still be shutting down or may be ignoring the request; check with list_vms or screenshot_vm, or use method force.")
 
     case "suspend_vm":
@@ -187,8 +363,10 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
     case "screenshot_vm":
         let vm = try requireVM(params.arguments)
         let png = try utm.screenshot(vm)
+        let size = pngSize(png).map { "\($0.0)×\($0.1) pixels. click takes coordinates in these pixels." } ?? ""
         return .init(content: [
             .image(data: png.base64EncodedString(), mimeType: "image/png", annotations: nil, _meta: nil),
+            .text(text: "Screen of \(vm.name): \(size)", annotations: nil, _meta: nil),
         ], isError: false)
 
     case "list_snapshots":
@@ -228,6 +406,102 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         let snapshot = try requireSnapshot(params.arguments, of: vm)
         try utm.overwrite(snapshot, of: vm)
         return text("Overwrote snapshot \"\(snapshot.name)\" of \(vm.name) with its current state.")
+
+    case "type_text":
+        let vm = try requireVM(params.arguments)
+        let raw = params.arguments?["layout"]?.stringValue ?? KeyboardLayout.us.rawValue
+        guard let layout = KeyboardLayout(rawValue: raw.lowercased()) else {
+            throw ScriptError("Unknown layout \"\(raw)\". Use us or gb.")
+        }
+        let typed = try requireString(params.arguments, "text")
+        try utm.type(typed, layout: layout, into: vm)
+        return text("Typed \(typed.count) characters into \(vm.name) (\(layout.rawValue) layout).")
+
+    case "press_keys":
+        let vm = try requireVM(params.arguments)
+        let combos = params.arguments?["keys"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        guard !combos.isEmpty else { throw ScriptError("Missing keys, e.g. [\"win+r\"].") }
+        try utm.press(combos, on: vm)
+        return text("Pressed \(combos.joined(separator: ", ")) in \(vm.name).")
+
+    case "click":
+        let vm = try requireVM(params.arguments)
+        let x = try requireInt(params.arguments, "x"), y = try requireInt(params.arguments, "y")
+        let raw = params.arguments?["button"]?.stringValue ?? "left"
+        guard let button = MouseButton(rawValue: raw) else { throw ScriptError("Unknown button \"\(raw)\". Use left, right or middle.") }
+        let count = params.arguments?["count"]?.intValue ?? 1
+        try utm.click(vm, x: x, y: y, button: button, count: count)
+        return text("\(count == 2 ? "Double-clicked" : count == 3 ? "Triple-clicked" : "Clicked") \(button.rawValue) at (\(x), \(y)) in \(vm.name).")
+
+    case "run_command":
+        let vm = try requireVM(params.arguments)
+        let rawShell = try requireString(params.arguments, "shell")
+        guard let shell = GuestShell(rawValue: rawShell) else {
+            throw ScriptError("Unknown shell \"\(rawShell)\". Use powershell, cmd, sh or none.")
+        }
+        let arguments = params.arguments?["arguments"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        if !arguments.isEmpty && shell != .none {
+            throw ScriptError("arguments only works with shell none. Put them in the command instead.")
+        }
+        let wait = Double(max(0, min(1800, params.arguments?["wait_seconds"]?.intValue ?? 120)))
+        let result = try utm.run(try requireString(params.arguments, "command"), shell: shell, arguments: arguments,
+                                 input: params.arguments?["input"]?.stringValue, timeout: wait, in: vm)
+        return text(describe(result), isError: result.exited && result.exitCode != 0)
+
+    case "check_command":
+        let vm = try requireVM(params.arguments)
+        let wait = Double(max(0, min(1800, params.arguments?["wait_seconds"]?.intValue ?? 60)))
+        let result = try utm.commandResult(pid: try requireInt(params.arguments, "pid"), timeout: wait, in: vm)
+        return text(describe(result), isError: result.exited && result.exitCode != 0)
+
+    case "read_guest_file":
+        let vm = try requireVM(params.arguments)
+        let path = try requireString(params.arguments, "path")
+        let limit = max(1, min(4_000_000, params.arguments?["max_bytes"]?.intValue ?? 200_000))
+        let data = try utm.readGuestFile(path, maxBytes: limit, in: vm)
+        let cut = data.count > limit
+        let body = data.prefix(limit)
+        if body.prefix(8192).contains(0) && !(body.starts(with: [0xFF, 0xFE]) || body.starts(with: [0xFE, 0xFF])) {
+            return text("\(path) looks like a binary file (\(cut ? "at least " : "")\(data.count) bytes). Use copy_from_guest to copy it to the Mac.", isError: true)
+        }
+        var content: String
+        if body.starts(with: [0xFF, 0xFE]) {
+            content = String(data: body.dropFirst(2), encoding: .utf16LittleEndian) ?? ""
+        } else {
+            content = String(data: body, encoding: .utf8) ?? String(data: body, encoding: .windowsCP1252) ?? String(decoding: body, as: UTF8.self)
+        }
+        if content.hasPrefix("\u{FEFF}") { content.removeFirst() }
+        if content.isEmpty { return text("(\(path) is empty.)") }
+        return text(content + (cut ? "\n\n[Stopped after \(limit) bytes; raise max_bytes or use copy_from_guest for the rest.]" : ""))
+
+    case "write_guest_file":
+        let vm = try requireVM(params.arguments)
+        let path = try requireString(params.arguments, "path")
+        let content = params.arguments?["content"]?.stringValue ?? ""
+        let append = params.arguments?["append"]?.boolValue ?? false
+        try utm.writeGuestFile(path, data: Data(content.utf8), append: append, in: vm)
+        return text("\(append ? "Appended" : "Wrote") \(content.utf8.count) bytes \(append ? "to" : "to") \(path) in \(vm.name).")
+
+    case "copy_to_guest":
+        let vm = try requireVM(params.arguments)
+        let from = try hostPath(params.arguments, "host_path")
+        let to = try requireString(params.arguments, "guest_path")
+        try utm.copyToGuest(hostPath: from, guestPath: to, in: vm)
+        let size = (try? FileManager.default.attributesOfItem(atPath: from)[.size] as? Int) ?? nil
+        return text("Copied \(from) to \(to) in \(vm.name)\(size.map { " (\($0) bytes)" } ?? "").")
+
+    case "copy_from_guest":
+        let vm = try requireVM(params.arguments)
+        let from = try requireString(params.arguments, "guest_path")
+        let to = try hostPath(params.arguments, "host_path")
+        try utm.copyFromGuest(guestPath: from, hostPath: to, in: vm)
+        let size = (try? FileManager.default.attributesOfItem(atPath: to)[.size] as? Int) ?? nil
+        return text("Copied \(from) from \(vm.name) to \(to)\(size.map { " (\($0) bytes)" } ?? "").")
+
+    case "get_vm_ip":
+        let vm = try requireVM(params.arguments)
+        let ips = try utm.ipAddresses(of: vm)
+        return text(ips.isEmpty ? "\(vm.name) reports no IP addresses." : ips.joined(separator: "\n"))
 
     default:
         return text("Unknown tool \(params.name).", isError: true)

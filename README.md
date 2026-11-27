@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Let Claude Code drive your UTM virtual machines.</strong><br>
-  A small MCP server for the Mac. Ask Claude to start a VM, look at its screen, snapshot it before a risky change and roll it back after, and it does it through <a href="https://mac.getutm.app">UTM</a>'s own commands. A single native binary with no window of its own: UTM is still the app you see.
+  A small MCP server for the Mac. Ask Claude to start a VM, look at its screen, type and click in it, run commands and copy files inside it, snapshot it before a risky change and roll it back after, and it does it through <a href="https://mac.getutm.app">UTM</a>'s own commands. A single native binary with no window of its own: UTM is still the app you see.
 </p>
 
 <p align="center">
@@ -61,24 +61,36 @@ Any app that speaks MCP over stdio can use it the same way: Claude Desktop, Curs
 | `rename_snapshot` | Gives a snapshot a new name. |
 | `overwrite_snapshot` | Replaces a snapshot with the VM's current state, keeping its name: handy for updating a "clean baseline". Destructive. |
 | `delete_snapshot` | Deletes a snapshot and its data. Destructive. |
+| `type_text` | Types text into whatever has focus in the VM. Set `layout` to the guest's keyboard (`us` or `gb`) and every symbol comes out right, whatever your Mac's own layout is. |
+| `press_keys` | Presses keys and combinations in order: `win+r`, `ctrl+shift+esc`, `alt+f4`, `f5`, `down`, `enter`… |
+| `click` | Clicks (or double-clicks, or right-clicks) at a point, in the pixels of `screenshot_vm`'s image. |
+| `run_command` | Runs a command inside the VM with PowerShell, cmd, `sh` or directly, and returns the exit code and output. Long jobs hand back a pid for `check_command`. |
+| `check_command` | Gets the result of a command that was still running. |
+| `read_guest_file` / `write_guest_file` | Reads or writes a text file inside the VM (UTF-8). |
+| `copy_to_guest` / `copy_from_guest` | Copies any file between your Mac and the VM: an installer in, a log or build out. |
+| `get_vm_ip` | The VM's IP addresses, to reach a server running inside it. |
 
 VMs and snapshots can be named by name (any capitalisation) or UUID. If a name doesn't match, the error lists the ones that do exist.
 
 **Snapshots and 3D graphics:** UTM can't snapshot a running VM that uses GPU acceleration (for example Windows with the experimental DirectX driver). Stop it first; `create_snapshot` says so if you forget. Snapshots of a stopped VM hold only its disks, so restoring one boots the VM rather than resuming it.
 
-**Coming next:** typing and clicking inside a VM, running commands and copying files in the guest, and creating new VMs, including Windows 11 with UTM's guest tools.
+The guest tools (`run_command` to `get_vm_ip`) need the VM running with a guest agent: UTM's guest tools on Windows, `qemu-guest-agent` on Linux. On Windows, commands run as SYSTEM in the background, so they can't open windows on your desktop or change your own user's settings; use the typing and clicking tools for those.
+
+**Coming next:** creating, cloning and deleting VMs, including Windows 11 with UTM's guest tools.
 
 ## How it works
 
 utm-mcp talks to UTM through UTM's AppleScript dictionary, the same one `utmctl` uses, run by `/usr/bin/osascript`. VMs are addressed by UUID, so two VMs with similar names never get mixed up. It doesn't touch VM files directly, run QEMU itself or need admin rights.
 
-When typing and clicking arrive, they'll go through UTM's own input commands rather than simulated key presses on your Mac. Key presses sent to a VM window from the Mac can arrive as held-down keys and repeat.
+Typing and clicking go through UTM's own input commands, never simulated key presses on your Mac (those can arrive in a VM as held-down keys and repeat). Text is turned into PC key codes for the guest's keyboard layout by utm-mcp itself, because UTM's own typing command uses your Mac's layout, and on a British Mac typing into a British Windows VM that swaps `"` and `@`.
+
+Files go in and out in small pieces. One guest-agent read much bigger than 16 KB stops the Windows guest agent answering until the VM restarts, so utm-mcp never asks for one.
 
 ## Privacy
 
-utm-mcp makes no network requests. It has no analytics or account. Screenshots are written to a temporary file, read and deleted straight away.
+utm-mcp makes no network requests. It has no analytics or account. Screenshots are written to a temporary file, read and deleted straight away. Files only move between your Mac and a VM when you ask for it.
 
-What it returns goes to your AI app, and from there to that app's model provider: VM names, statuses and, when asked, screenshots of the VM's screen. Don't ask for a screenshot of a VM showing something you wouldn't paste into the chat.
+What it returns goes to your AI app, and from there to that app's model provider: VM names, statuses and, when asked, screenshots, command output and file contents from inside the VM. Don't ask for any of those from a VM holding something you wouldn't paste into the chat.
 
 ## Build from source
 
