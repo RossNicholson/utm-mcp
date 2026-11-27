@@ -58,7 +58,8 @@ Any app that speaks MCP over stdio can use it the same way: Claude Desktop, Curs
 |---|---|
 | `list_vms` | Every VM in UTM with its name, UUID, status (stopped, started, paused…) and backend (QEMU or Apple). |
 | `start_vm` | Starts a VM, or resumes a suspended one. |
-| `stop_vm` | Shuts a VM down and waits until it has stopped (up to 90 seconds by default). `request` (the default) asks the guest to shut down cleanly; `force` and `kill` stop it straight away and can lose unsaved work. Marked destructive, so your AI app asks you first. |
+| `stop_vm` | Shuts a VM down: a power-button request by default (sent twice, since an idle Windows often ignores the first, then through the guest agent if the guest ignores the button altogether), or `force` / `kill`. Waits until it has stopped. |
+| `wait_for_vm` | Waits until a VM is `started`, `stopped` or `paused`, its guest agent answers (`agent`, with its IP addresses), or someone is signed in to Windows (`signed_in`). |
 | `suspend_vm` | Pauses a VM in memory. `start_vm` resumes it. |
 | `screenshot_vm` | Returns a PNG of the VM's screen, so Claude can see what's on it. QEMU VMs don't need their window open. It taps Ctrl first, because when a guest turns its display off for being idle, UTM keeps returning the last picture from before. |
 | `list_snapshots` | A VM's snapshots, oldest first, with when each was taken, its size, and whether it holds the running machine or just the disks. |

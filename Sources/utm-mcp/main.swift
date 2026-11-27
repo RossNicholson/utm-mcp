@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.7.1"
+let version = "0.7.2"
 let utm = UTM()
 
 /// --protect and --read-only, fixed for the life of the process so Claude can't change them.
@@ -44,7 +44,7 @@ let tools: [Tool] = [
     Tool(
         name: "start_vm",
         title: "Start VM",
-        description: "Start a stopped VM, or resume a suspended one.",
+        description: "Start a stopped VM, or resume a suspended one. Returns as soon as UTM has started it: use wait_for_vm (until agent or signed_in) before guest commands or launch_app.",
         inputSchema: schema(["vm": vmArgument()], required: ["vm"]),
         annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false)
     ),
@@ -255,6 +255,17 @@ let tools: [Tool] = [
         annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false)
     ),
     Tool(
+        name: "wait_for_vm",
+        title: "Wait for VM",
+        description: "Wait until a VM reaches a state, instead of checking again and again. until: started (UTM says it's running; Windows is still booting), stopped, paused, agent (the guest agent answers, so run_command and the file tools work; usually under a minute after boot, and the reply has its IP addresses) or signed_in (Windows: someone is signed in to the desktop, so launch_app works). Use agent after start_vm before guest commands. Fails straight away if the VM is stopped and you wait for agent or signed_in.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "until": .object(["type": "string", "enum": .array(WaitTarget.allCases.map { .string($0.rawValue) }), "description": "What to wait for."]),
+            "timeout_seconds": .object(["type": "integer", "minimum": 1, "maximum": 1800, "description": "Longest to wait. Defaults to 300."]),
+        ], required: ["vm", "until"]),
+        annotations: .init(readOnlyHint: true, openWorldHint: false)
+    ),
+    Tool(
         name: "get_vm_ip",
         title: "Get VM IP addresses",
         description: "The VM's IP addresses, IPv4 first, from its guest agent. Use them to reach a server running in the guest from the Mac.",
@@ -436,8 +447,15 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 
     case "start_vm":
         let vm = try requireVM(params.arguments)
+        switch vm.status {
+        case "started": return text("\(vm.name) is already running.")
+        case "starting", "resuming": return text("\(vm.name) is already \(vm.status). wait_for_vm until started (or agent) to know when it's ready.")
+        case "stopping", "pausing":
+            throw ScriptError("\(vm.name) is \(vm.status). wait_for_vm until \(vm.status == "stopping" ? "stopped" : "paused"), then start it.")
+        default: break
+        }
         try utm.start(vm)
-        return text("Started \(vm.name).")
+        return text("\(vm.status == "paused" ? "Resumed" : "Started") \(vm.name).")
 
     case "stop_vm":
         let vm = try requireVM(params.arguments)
@@ -450,17 +468,27 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         let wait = Double(max(0, min(600, params.arguments?["wait_seconds"]?.intValue ?? 90)))
         if wait == 0 { return text("Asked \(vm.name) to stop (\(method.rawValue)). Check with list_vms.") }
         var now = try utm.wait(for: vm, status: "stopped", timeout: method == .request ? min(wait, 15) : wait)
-        var askedAgain = false
+        var how: [String] = []
         if method == .request && now.status == "started" && wait > 15 {
             // An idle guest often takes the first ACPI power button press as "wake the display"
-            // (Windows does, seen live), so ask once more before waiting out the rest.
+            // (Windows does, seen live), so ask once more.
             try utm.stop(vm, method: .request)
-            askedAgain = true
-            now = try utm.wait(for: vm, status: "stopped", timeout: wait - 15)
+            how.append("power button sent twice: the first went unanswered")
+            now = try utm.wait(for: vm, status: "stopped", timeout: min(wait - 15, 15))
+            // Windows sometimes ignores the power button altogether (seen live, twice in a row):
+            // ask the guest itself to shut down, as its Shut down command would.
+            if now.status == "started" && wait > 30 {
+                if try utm.requestGuestShutdown(vm) {
+                    how = ["the guest ignored the power button, so it was asked to shut down through its guest agent"]
+                }
+                now = try utm.wait(for: vm, status: "stopped", timeout: wait - 30)
+            } else if now.status != "stopped" && wait > 30 {
+                now = try utm.wait(for: vm, status: "stopped", timeout: wait - 30)
+            }
         }
         return text(now.status == "stopped"
-            ? "Stopped \(vm.name) (\(method.rawValue)\(askedAgain ? ", sent twice: the first went unanswered" : ""))."
-            : "Asked \(vm.name) to stop (\(method.rawValue)), but after \(Int(wait))s it's \(now.status). The guest may still be shutting down or may be ignoring the request; check with screenshot_vm. If it shows Windows installing updates, wait for it to finish; otherwise method force stops it (unsaved work in the guest is lost).")
+            ? "Stopped \(vm.name) (\(method.rawValue)\(how.isEmpty ? "" : "; " + how.joined(separator: "; ")))."
+            : "Asked \(vm.name) to stop (\(method.rawValue)), but after \(Int(wait))s it's \(now.status). The guest may still be shutting down (wait_for_vm until stopped) or may be ignoring the request (send stop_vm again; it also asks through the guest agent when that answers); screenshot_vm shows which. If it shows Windows installing updates, wait for it to finish; otherwise method force stops it (unsaved work in the guest is lost).")
 
     case "suspend_vm":
         let vm = try requireVM(params.arguments)
@@ -604,6 +632,29 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         try utm.copyFromGuest(guestPath: from, hostPath: to, in: vm)
         let size = (try? FileManager.default.attributesOfItem(atPath: to)[.size] as? Int) ?? nil
         return text("Copied \(from) from \(vm.name) to \(to)\(size.map { " (\($0) bytes)" } ?? "").")
+
+    case "wait_for_vm":
+        let vm = try requireVM(params.arguments)
+        let raw = try requireString(params.arguments, "until")
+        guard let target = WaitTarget(rawValue: raw) else {
+            throw ScriptError("until must be one of: \(WaitTarget.allCases.map(\.rawValue).joined(separator: ", ")).")
+        }
+        let timeout = Double(max(1, min(1800, params.arguments?["timeout_seconds"]?.intValue ?? 300)))
+        let result = try utm.waitFor(vm, until: target, timeout: timeout)
+        let what: String = switch target {
+        case .started, .stopped, .paused: "is \(target.rawValue)"
+        case .agent: "'s guest agent answers"
+        case .signedIn: " has someone signed in"
+        }
+        if result.reached {
+            let extra: String = switch target {
+            case .agent: result.detail.map { " IP addresses: \($0)." } ?? ""
+            case .signedIn: result.detail.map { " Signed in: \($0)." } ?? ""
+            default: ""
+            }
+            return text("\(vm.name)\(what) (after \(result.seconds)s).\(extra)")
+        }
+        return text("Gave up after \(result.seconds)s: \(vm.name) is \(result.status), and not yet what was asked (\(target.rawValue)).\(result.detail.map { " \($0)" } ?? "") Wait again, or take a screenshot_vm to see what it's doing.", isError: true)
 
     case "get_vm_ip":
         let vm = try requireVM(params.arguments)

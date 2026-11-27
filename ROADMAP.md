@@ -12,7 +12,8 @@ commit, then move on. Order agreed with Ross on 2026-11-27.
    no stopping, restoring, deleting, typing or commands. Plus `--read-only` for everything.
 2. ✔︎ DONE 0.7.1 — ✅ **Large command output** — 50 KB of stdout jammed the agent, so output now goes
    through files in the guest, read in pieces; tested up to 1 MB.
-3. ✅ **wait_for_vm** — wait until a VM is running, its guest agent answers, or it has stopped.
+3. ✔︎ DONE 0.7.2 — ✅ **wait_for_vm** — started/stopped/paused/agent/signed_in. Also: stop_vm falls back
+   to a guest-agent shutdown when Windows ignores the power button; start_vm says "already running".
 4. 🟡 **Find text on screen** — read screenshots with the Mac's Vision text recognition and return
    where words are, so Claude can click "Install" by name. Plus **wait_for_text**.
 5. ✅ **Hands-off Windows install** — our own answer file on an ISO made with `hdiutil`: account,

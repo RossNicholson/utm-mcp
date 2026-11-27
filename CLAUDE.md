@@ -36,6 +36,9 @@ accept licence terms (Windows, guest tools) without asking.
 - `import` copies into UTM's storage; `open -a UTM x.utm` registers in place (shortcut). Moving =
   export, delete, open (what UTM's own Move does, minus registry).
 - Running VM with GPU acceleration can't be snapshotted ("Suspend is not supported…"): stop first.
+- Windows sometimes ignores UTM's power-button request altogether (twice in a row, 2026-11-27, desktop
+  awake): stop_vm then shuts it down with `shutdown.exe /s /t 0` through the guest agent.
+  Tested by setting PBUTTONACTION to 0 (`powercfg /qh` shows it; it's hidden from /q), restored to 3.
 - An idle Windows guest (display off after 5 min) ignores the first ACPI shutdown request and UTM's
   capture returns the last frame from before the display went dark. stop_vm asks twice;
   screenshot_vm taps Ctrl (scan codes 29, 157) first.
@@ -54,8 +57,8 @@ accept licence terms (Windows, guest tools) without asking.
 
 ## Where we left off
 
-0.7.1 (2026-11-27): roadmap steps 1-2 done (protected VMs; any amount of command output).
-Working through ROADMAP.md one step at a time, live-testing each; next is step 3 (wait_for_vm).
+0.7.2 (2026-11-27): roadmap steps 1-3 done (protected VMs; any amount of command output; wait_for_vm).
+Working through ROADMAP.md one step at a time, live-testing each; next is step 4 (find text on screen).
 Ross doesn't mind what happens to any VM (2026-11-27).
 Before that, 0.6.1: 27 tools (power, screenshots, snapshots, typing/keys/clicks, guest commands
 and files, launch_app, create/clone/configure/delete VMs, ISOs, guest tools). 40 unit tests.

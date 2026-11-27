@@ -251,8 +251,8 @@ extension UTM {
     }
 
     /// The guest's IP addresses, IPv4 first.
-    public func ipAddresses(of vm: VirtualMachine) throws -> [String] {
-        let output = try guestScript(vm, timeout: 60, """
+    public func ipAddresses(of vm: VirtualMachine, timeout: TimeInterval = 60) throws -> [String] {
+        let output = try guestScript(vm, timeout: timeout, """
             set AppleScript's text item delimiters to linefeed
                     return (query ip vm) as text
             """)
