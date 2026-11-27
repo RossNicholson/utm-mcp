@@ -85,6 +85,16 @@ swift test               # unit tests, with a fake UTM; never touches your VMs
 
 `UTMKit` holds everything that talks to UTM and has no MCP code, so it can be tested on its own. `utm-mcp` defines the tools and runs the server.
 
+## Support
+
+utm-mcp is made by [Ross Nicholson](https://rossnicholson.dev). For help, see the [support page](https://rossnicholson.dev/support) or email support@rossnicholson.dev.
+
+If utm-mcp saves you time, you can [buy me a coffee](https://buymeacoffee.com/rossnicholson) ☕
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20Ross-F6E2A4?logo=buy-me-a-coffee&labelColor=232428)](https://buymeacoffee.com/rossnicholson)
+
+---
+
 ## Credits
 
 Built on the official [MCP Swift SDK](https://github.com/modelcontextprotocol/swift-sdk). Made by the developer of [BrewDock](https://github.com/RossNicholson/brewdock), [ClawdBar](https://github.com/RossNicholson/clawdbar), [Mop Up](https://github.com/RossNicholson/mop-up), [KeyBar](https://github.com/RossNicholson/keybar), [Repo Radar](https://github.com/RossNicholson/reporadar) and [MacPing](https://github.com/RossNicholson/macping).
