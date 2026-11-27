@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.18.0"
+let version = "0.19.0"
 let utm = UTM()
 
 if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {
@@ -285,22 +285,22 @@ let tools: [Tool] = [
     Tool(
         name: "copy_to_guest",
         title: "Copy file to guest",
-        description: "Copy a file from this Mac into the VM, e.g. an installer or a build to test. Replaces the guest file if it exists. The guest folder must exist.",
+        description: "Copy a file or a whole folder from this Mac into the VM, e.g. an installer or a build to test. A file replaces the guest file if it exists (its folder must exist). A folder becomes guest_path, made if needed, with files of the same name replaced; it travels as one .tar.gz (tar.exe on Windows 10/11), so many small files are fine. Private Mac folders inside it (~/.ssh, keychains, ...) are always left out.",
         inputSchema: schema([
             "vm": vmArgument(),
-            "host_path": .object(["type": "string", "description": "Path of the file on the Mac (~ is allowed)."]),
-            "guest_path": .object(["type": "string", "description": "Full destination path inside the guest, including the file name."]),
+            "host_path": .object(["type": "string", "description": "Path of the file or folder on the Mac (~ is allowed)."]),
+            "guest_path": .object(["type": "string", "description": "Full destination path inside the guest: the file's path including its name, or the folder to copy a folder to (e.g. C:\\Users\\dev\\Desktop\\build)."]),
         ], required: ["vm", "host_path", "guest_path"]),
         annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false)
     ),
     Tool(
         name: "copy_from_guest",
         title: "Copy file from guest",
-        description: "Copy a file from the VM to this Mac, e.g. a log, crash dump or build output. Replaces the Mac file if it exists and creates its folder if needed.",
+        description: "Copy a file or a whole folder from the VM to this Mac, e.g. a log, crash dump or build output folder. A file replaces the Mac file if it exists (its folder is made if needed); with an existing Mac folder as host_path it goes inside, under its guest name. A guest folder travels as one .tar.gz and is merged into the target; links in it are left out.",
         inputSchema: schema([
             "vm": vmArgument(),
-            "guest_path": .object(["type": "string", "description": "Full path of the file inside the guest."]),
-            "host_path": .object(["type": "string", "description": "Destination on the Mac, including the file name (~ is allowed)."]),
+            "guest_path": .object(["type": "string", "description": "Full path of the file or folder inside the guest."]),
+            "host_path": .object(["type": "string", "description": "Destination on the Mac: a file path, or a folder to copy into (~ is allowed)."]),
         ], required: ["vm", "guest_path", "host_path"]),
         annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false)
     ),
@@ -440,7 +440,7 @@ let tools: [Tool] = [
         inputSchema: schema([
             "vm": vmArgument(),
             "keep": .object(["type": "boolean", "description": "true keeps the changes instead of rolling back. Defaults to false."]),
-            "collect": .object(["type": "array", "items": .object(["type": "string"]), "description": "Guest files to copy to the Mac before rolling back, e.g. C:\\Windows\\Temp\\app.log. Files, not folders: zip a folder first with run_command (Compress-Archive)."]),
+            "collect": .object(["type": "array", "items": .object(["type": "string"]), "description": "Guest files or folders to copy to the Mac before rolling back, e.g. C:\\Windows\\Temp\\app.log or C:\\ProgramData\\App\\Logs."]),
             "collect_to": .object(["type": "string", "description": "Mac folder for the collected files. Defaults to ~/Downloads/utm-mcp/<VM name> <date and time>."]),
         ], required: ["vm"]),
         annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false)
@@ -505,6 +505,10 @@ func commandLine(_ arguments: [String: Value]?, _ key: String) throws -> String?
         return string
     }
     return strings.isEmpty ? nil : strings.map(windowsQuoted).joined(separator: " ")
+}
+
+func byteCount(_ bytes: Int64) -> String {
+    ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
 }
 
 func jsonText<T: Encodable>(_ value: T) throws -> String {
@@ -735,7 +739,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
                 // Never over an existing file, and two guest files with one name both survive.
                 let target = UTM.freePath(for: UTM.guestFileName(guestPath), in: folder, taken: Set(copied))
                 do {
-                    copied.append(try utm.copyFromGuest(guestPath: guestPath, hostPath: target, in: vm))
+                    copied.append(try utm.copyOut(guestPath: guestPath, hostPath: target, in: vm).path)
                 } catch {
                     failed.append("\(guestPath): \((error as? ScriptError)?.message ?? "\(error)")")
                 }
@@ -970,6 +974,12 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         let vm = try requireVM(params.arguments)
         let from = try hostPath(params.arguments, "host_path")
         let to = try requireString(params.arguments, "guest_path")
+        var isFolder: ObjCBool = false
+        if FileManager.default.fileExists(atPath: from, isDirectory: &isFolder), isFolder.boolValue {
+            let copy = try utm.copyFolderToGuest(hostFolder: from, guestPath: to, in: vm)
+            let skipped = copy.leftOut.isEmpty ? "" : " Left out, as private: \(copy.leftOut.joined(separator: ", "))."
+            return text("Copied the folder \(from) to \(to) in \(vm.name) (\(copy.files) files, \(byteCount(copy.bytes))).\(skipped)")
+        }
         try utm.copyToGuest(hostPath: from, guestPath: to, in: vm)
         let size = (try? FileManager.default.attributesOfItem(atPath: from)[.size] as? Int) ?? nil
         return text("Copied \(from) to \(to) in \(vm.name)\(size.map { " (\($0) bytes)" } ?? "").")
@@ -977,7 +987,11 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
     case "copy_from_guest":
         let vm = try requireVM(params.arguments)
         let from = try requireString(params.arguments, "guest_path")
-        let to = try utm.copyFromGuest(guestPath: from, hostPath: try hostPath(params.arguments, "host_path", writing: true), in: vm)
+        let (to, folder) = try utm.copyOut(guestPath: from, hostPath: try hostPath(params.arguments, "host_path", writing: true), in: vm)
+        if let folder {
+            let links = folder.linksDropped == 0 ? "" : " \(folder.linksDropped) link\(folder.linksDropped == 1 ? "" : "s") in it weren't copied (links from the guest are never recreated on the Mac)."
+            return text("Copied the folder \(from) from \(vm.name) to \(to) (\(folder.files) files, \(byteCount(folder.bytes))).\(links)")
+        }
         let size = (try? FileManager.default.attributesOfItem(atPath: to)[.size] as? Int) ?? nil
         return text("Copied \(from) from \(vm.name) to \(to)\(size.map { " (\($0) bytes)" } ?? "").")
 

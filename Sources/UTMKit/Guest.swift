@@ -267,10 +267,15 @@ extension UTM {
         if !isPrivate { finishLinuxFile(path, isNew: isNew, in: vm) }
     }
 
-    /// Copies a file from the Mac into the guest.
+    /// Copies a file (or, through `copyFolderToGuest`, a folder) from the Mac into the guest.
     public func copyToGuest(hostPath: String, guestPath: String, in vm: VirtualMachine) throws {
-        guard FileManager.default.fileExists(atPath: hostPath) else {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: hostPath, isDirectory: &isFolder) else {
             throw ScriptError("No file at \(hostPath) on the Mac.")
+        }
+        if isFolder.boolValue {
+            _ = try copyFolderToGuest(hostFolder: hostPath, guestPath: guestPath, in: vm)
+            return
         }
         let isNew = guestPath.hasPrefix("/") ? try prepareLinuxFile(guestPath, in: vm) : false
         _ = try guestScript(vm, timeout: 3600, """
