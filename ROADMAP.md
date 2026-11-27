@@ -51,7 +51,7 @@ F. ✅ 0.20.0 **Pointer and typing** — scaled screenshots (click in screenshot
 G. ✅ 0.21.0 **Click by name** — Windows UI Automation: find and click controls by name.
 H. ✅ 0.22.0 **More images and diagnostics** — Debian and Fedora cloud images; collect_diagnostics
    (crash dumps, event log, dxdiag / journal).
-I. 🟡 **Launch housekeeping** — LICENSE, README (install, limits, ISO link), public-ready
+I. ✅ 0.23.0 **Launch housekeeping** — LICENSE, README (install, limits, ISO link), public-ready
    developer notes, CI, CHANGELOG, tests for all of the above.
 
 ## Later

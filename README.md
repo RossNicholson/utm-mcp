@@ -22,6 +22,7 @@
   <a href="#connect-claude-code">Connect Claude Code</a> ·
   <a href="#a-windows-vm-from-nothing">A Windows VM from nothing</a> ·
   <a href="#the-tools">The tools</a> ·
+  <a href="#limits">Limits</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="#build-from-source">Build</a>
@@ -31,14 +32,22 @@
 
 ## Install
 
-utm-mcp isn't released yet. For now, [build it from source](#build-from-source). A Homebrew install comes with 1.0. What's being built until then is in [ROADMAP.md](ROADMAP.md).
+**Requirements:** macOS 14 Sonoma or later, [UTM](https://mac.getutm.app) 5.0.9 or later (`brew install --cask utm`), and Swift 6.1 or later (Xcode 16.3+, or its Command Line Tools) to build it.
 
-**Requirements:** macOS 14 Sonoma or later, and [UTM](https://mac.getutm.app) 5.0.9 or later (`brew install --cask utm`).
+```bash
+git clone https://github.com/RossNicholson/utm-mcp.git
+cd utm-mcp
+make release   # the binary is .build/release/utm-mcp
+```
+
+A Homebrew install comes with 1.0. What's changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Connect Claude Code
 
+In the `utm-mcp` folder:
+
 ```bash
-claude mcp add --scope user utm -- /path/to/utm-mcp
+claude mcp add --scope user utm -- "$PWD/.build/release/utm-mcp"
 ```
 
 New Claude Code sessions pick it up. Then just ask: *"start my Windows VM and show me its screen"*.
@@ -48,7 +57,7 @@ New Claude Code sessions pick it up. Then just ask: *"start my Windows VM and sh
 **Mac files.** Tools that read or write files on your Mac never touch private places: `~/.ssh`, keychains, cloud and GitHub credentials, browser data, mail and messages, and (for writing) shell start-up files, launch agents and system folders. Text on a VM's screen or in its files could try to talk an AI into copying those. `--host-dir FOLDER` (repeatable) narrows it further: Mac paths must then be inside one of those folders.
 
 ```bash
-claude mcp add --scope user utm -- /path/to/utm-mcp --protect "Windows 11 Dev"
+claude mcp add --scope user utm -- "$PWD/.build/release/utm-mcp" --protect "Windows 11 Dev"
 ```
 
 The first time, macOS asks whether your terminal (or Claude app) may control UTM. Say yes. If you said no, turn it back on in **System Settings → Privacy & Security → Automation**.
@@ -59,7 +68,7 @@ Any app that speaks MCP over stdio can use it the same way: Claude Desktop, Curs
 
 ## A Windows VM from nothing
 
-With a Windows 11 ARM ISO from Microsoft on your Mac, one request is enough:
+With a Windows 11 ARM ISO on your Mac ([free from Microsoft](https://www.microsoft.com/software-download/windows11arm64): choose *Windows 11 (multi-edition ISO for Arm64)*), one request is enough:
 
 > *"Make a Windows 11 VM called Test Box on my external drive from ~/Downloads/Win11_arm64.iso and tell me when it's ready."*
 
@@ -84,7 +93,7 @@ Language, keyboard and time zone follow your Mac unless you say otherwise (`loca
 
 ## The tools
 
-37 tools. Every one is marked read-only or destructive, so your AI app knows which to ask you about first.
+38 tools. Every one is marked read-only or destructive, so your AI app knows which to ask you about first.
 
 | Tool | What it does |
 |---|---|
@@ -130,6 +139,18 @@ VMs and snapshots can be named by name (any capitalisation) or UUID. If a name d
 
 The guest tools (`run_command` to `launch_app`, and `get_vm`'s IP addresses) need the VM running with a guest agent: UTM's guest tools on Windows, `qemu-guest-agent` on Linux. On Windows, commands run as SYSTEM in the background unless you ask for `as_user`, which runs them as the signed-in user through a one-off scheduled task in their session, with no console window, and still returns the output.
 
+## Limits
+
+- **Tested on Apple silicon** with Windows 11 ARM, Ubuntu 24.04 and 22.04, Debian 13 and Fedora 45 guests on UTM's QEMU backend. Cloud images are Arm64 ones.
+- **VMs on UTM's Apple Virtualization backend** (macOS guests, for example) have no guest agent, so commands, files and the other tools that work inside a guest don't work in them. Listing, starting, stopping and screenshots haven't been tested on them.
+- **Windows only:** `mouse`, `find_elements` / `click_element`, `install_app`, `share_folder`, `launch_app`, `run_command`'s `as_user` and `elevated`, `type_text`'s `paste`, and the hands-off install. `collect_diagnostics` works on Windows and Linux.
+- **Keyboard layouts:** `type_text` types key by key for US and UK layouts. On Windows other layouts go through the guest's clipboard, which works for any characters; on Linux only US and UK layouts type correctly.
+- **Snapshots:** UTM can't snapshot a running VM with 3D graphics or an NVMe disk (all of `create_vm`'s Windows VMs), so those are stopped first.
+- **Shared folders** go from the VM to the Mac (an SMB share in Windows), because UTM's own shared folders can only be set up in its window.
+- utm-mcp runs on the Mac you use UTM on, over stdio. It has no network server of its own.
+
+Why each of these is so, and much more about UTM's behaviour, is in [docs/NOTES.md](docs/NOTES.md).
+
 ## How it works
 
 utm-mcp talks to UTM through UTM's AppleScript dictionary, the same one `utmctl` uses, run by `/usr/bin/osascript`. VMs are addressed by UUID, so two VMs with similar names never get mixed up. It doesn't touch VM files directly, run QEMU itself or need admin rights.
@@ -163,7 +184,7 @@ swift build -c release   # the binary is .build/release/utm-mcp
 swift test               # unit tests, with a fake UTM; never touches your VMs
 ```
 
-`UTMKit` holds everything that talks to UTM and has no MCP code, so it can be tested on its own. `utm-mcp` defines the tools and runs the server.
+`UTMKit` holds everything that talks to UTM and has no MCP code, so it can be tested on its own. `utm-mcp` defines the tools and runs the server. [docs/NOTES.md](docs/NOTES.md) has the layout, how to try a change on real VMs (`scripts/mcp-call.py`) and what UTM does that isn't documented. utm-mcp is MIT-licensed ([LICENSE](LICENSE)).
 
 ## Support
 

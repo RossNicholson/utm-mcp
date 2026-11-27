@@ -1,0 +1,93 @@
+# Changelog
+
+Every version so far is a pre-release, made and live-tested on real VMs on 27 November 2026.
+
+## 0.23.0
+
+- MIT licence, developer notes ([docs/NOTES.md](docs/NOTES.md)), `scripts/mcp-call.py` for trying tools from the command line, CI, this changelog.
+- README: how to install, a limits section, where to get the Windows 11 ARM ISO.
+
+## 0.22.0
+
+- `create_vm` makes Debian (13 or 12) and Fedora (the current release) VMs from their official cloud images, as well as Ubuntu.
+- On Fedora the guest agent runs unconfined, so its commands can read logs and run cloud-init (SELinux stays on).
+- `collect_diagnostics`: event log errors, crashes and hangs, blue screens, error reports, crash dumps, `systeminfo` and `dxdiag` from Windows; the journal, kernel log, failed services and core dumps from Linux.
+
+## 0.21.0
+
+- `find_elements` and `click_element`: find and click Windows controls by name with UI Automation.
+
+## 0.20.0
+
+- Screenshots are scaled to what Claude sees, and clicks use the screenshot's pixels.
+- `mouse`: move, drag and scroll on Windows.
+- `type_text` works with any keyboard layout on Windows (through the guest clipboard) and detects the guest's layout.
+
+## 0.19.0
+
+- `copy_to_guest`, `copy_from_guest` and sandbox collect take whole folders, accented names included.
+
+## 0.18.0
+
+- `get_vm` (replaces `get_vm_ip`); `screenshot`, `find_text` with waiting, and `stop_vm` with `method: suspend` replace separate tools.
+- Arguments take a string or an array; annotations say honestly what each tool changes.
+
+## 0.17.0
+
+- Long tool calls run in the background, can be cancelled, send progress, and `--max-wait` suits apps that give up after a minute.
+
+## 0.16.0
+
+- Guest robustness: downloads time out on stalls, input files are private on Linux, sandboxes restart a VM whose snapshot fails, and more.
+
+## 0.15.0
+
+- Safety hardening: private Mac paths can't be read or written, shared folders grant only their own account.
+
+## 0.14.0
+
+- Linux VMs from Ubuntu's cloud images in about a minute, or from any Arm64 cloud image.
+
+## 0.13.0
+
+- `clone_vm` makes instant copy-on-write clones on the same APFS volume.
+
+## 0.12.0
+
+- `share_folder` / `unshare_folder`: a Windows VM's folder mounted on the Mac.
+
+## 0.11.0 and 0.11.1
+
+- `run_command` as the signed-in Windows user, elevated or not.
+
+## 0.10.0
+
+- `install_app` (silent installs, switches worked out) and sandboxes (`start_sandbox` / `end_sandbox`).
+
+## 0.9.0
+
+- Hands-off Windows install: `create_vm` with a Windows ISO installs it with no clicks.
+
+## 0.8.0
+
+- Reading text on screen (`find_text`) and clicking on text.
+
+## 0.7.0 to 0.7.2
+
+- Protected VMs and read-only mode, any amount of command output, `wait_for_vm`.
+
+## 0.6.0 and 0.6.1
+
+- `launch_app`; screenshots wake an idle display; fixes from the first end-to-end Windows install.
+
+## 0.5.0
+
+- Create, clone, configure and delete VMs.
+
+## 0.4.0
+
+- Typing, keys and clicks; guest commands and files.
+
+## 0.2.0
+
+- First version: list, start, stop, suspend and screenshot VMs; snapshots.
