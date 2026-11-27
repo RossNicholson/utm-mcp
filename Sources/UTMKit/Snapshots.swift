@@ -91,6 +91,8 @@ extension UTM {
                 """))
         } catch let error as ScriptError where error.message.contains("GPU acceleration") {
             throw ScriptError("\(vm.name) uses GPU acceleration, so UTM can only snapshot it while it's stopped. Stop it with stop_vm, then try again. (\(error.message))")
+        } catch let error as ScriptError where error.message.contains("NVMe") {
+            throw ScriptError("\(vm.name) has an NVMe disk, so UTM can only snapshot it while it's stopped. Stop it with stop_vm, then try again (start_sandbox does this by itself). (\(error.message))")
         }
         return try findSnapshot(id, of: vm)
     }

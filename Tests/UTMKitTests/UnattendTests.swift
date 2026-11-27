@@ -93,3 +93,13 @@ let ukSetup = WindowsSetup(username: "dev", password: nil, locale: "en-GB", time
     #expect(!UTM.isBootPrompt(["Installing Windows 11", "Cancel"]))
     #expect(!UTM.isBootPrompt([]))
 }
+
+@Test func recognisesTheFirmwareGivingUp() {
+    #expect(UTM.isFirmwareFallback(["UEFI Interactive Shell v2.2", "EDK II", "Shell> _"]))
+    #expect(UTM.isFirmwareFallback(["Press ESC in 1 seconds to skip startup.nsh or any other key to continue."]))
+    #expect(!UTM.isFirmwareFallback(["Installing Windows 11", "Cancel"]))
+}
+
+@Test func warmingUpVisionDoesntThrowOrHang() {
+    ScreenReader.warmUp()
+}

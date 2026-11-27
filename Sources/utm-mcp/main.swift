@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.9.0"
+let version = "0.10.0"
 let utm = UTM()
 
 /// --protect and --read-only, fixed for the life of the process so Claude can't change them.
@@ -377,6 +377,45 @@ let tools: [Tool] = [
         annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true)
     ),
     Tool(
+        name: "install_app",
+        title: "Install app",
+        description: "Windows guests: install an app silently, with no windows to click through, and report what Windows now lists as installed (name, version, publisher, folder, uninstall command), the exit code and what it means, and on failure the relevant part of the installer's log. Works out the silent switches itself for .msi, .msix/.appx and Inno Setup, NSIS and WiX Burn .exe installers; other .exe installers need their switches in arguments. Installs as SYSTEM, for all users: installers that only install for one user end up in SYSTEM's profile. It won't restart Windows; the result says if a restart is needed. Pair with start_sandbox/end_sandbox to try an installer and roll back.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "installer": .object(["type": "string", "description": "The installer: a full path on the Mac (copied in, then deleted from the guest afterwards), or a path in the guest like C:\\Users\\dev\\Downloads\\setup.exe."]),
+            "kind": .object([
+                "type": "string",
+                "enum": .array(InstallerKind.allCases.filter { $0 != .exe }.map { .string($0.rawValue) }),
+                "description": "What made the installer. Defaults to auto, which works it out from the file.",
+            ]),
+            "arguments": .object(["type": "string", "description": "For an .exe, its command-line switches, replacing the silent ones utm-mcp would use. For an .msi, extra properties added after /qn, e.g. INSTALLDIR=\"C:\\Apps\\Foo\" ADDLOCAL=ALL."]),
+            "timeout_seconds": .object(["type": "integer", "minimum": 30, "maximum": 3600, "description": "How long the installer may take before it's stopped (an installer that never finishes is usually waiting for a click nobody can see). Defaults to 900."]),
+        ], required: ["vm", "installer"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
+    ),
+    Tool(
+        name: "start_sandbox",
+        title: "Start sandbox",
+        description: "Snapshot a VM so that everything done afterwards (install_app, run_command, clicks, settings changes) can be thrown away with end_sandbox. A running VM is saved with its running state where UTM allows it, so rolling back puts it back exactly as it was. UTM can't do that with GPU acceleration or an NVMe disk (every Windows 11 VM from create_vm or UTM's wizard has both), so such a VM is shut down, snapshotted and started again, waiting for its guest agent (usually under a minute), and rolling back restarts it the same way. One sandbox per VM at a time.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "label": .object(["type": "string", "description": "What's being tried, e.g. 'Installer test 2.4.1'. Shown in list_snapshots."]),
+        ], required: ["vm"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
+    ),
+    Tool(
+        name: "end_sandbox",
+        title: "End sandbox",
+        description: "Finish a sandbox started with start_sandbox: roll the VM back to how it was (the default), throwing away every change since, or with keep true, keep the changes. Either way the sandbox snapshot is deleted. collect copies files out of the guest to the Mac first, so logs and results survive the rollback.",
+        inputSchema: schema([
+            "vm": vmArgument(),
+            "keep": .object(["type": "boolean", "description": "true keeps the changes instead of rolling back. Defaults to false."]),
+            "collect": .object(["type": "array", "items": .object(["type": "string"]), "description": "Guest files to copy to the Mac before rolling back, e.g. C:\\Windows\\Temp\\app.log. Files, not folders: zip a folder first with run_command (Compress-Archive)."]),
+            "collect_to": .object(["type": "string", "description": "Mac folder for the collected files. Defaults to ~/Downloads/utm-mcp/<VM name> <date and time>."]),
+        ], required: ["vm"]),
+        annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false)
+    ),
+    Tool(
         name: "launch_app",
         title: "Launch app on desktop",
         description: "Windows guests: start a program on the signed-in user's desktop, where it's visible and can be driven with screenshot_vm, click and type_text (run_command can't do this; it runs as SYSTEM in the background). Returns once it has started. Windows doesn't let it take keyboard focus, so click its window (screenshot_vm shows where) before type_text or press_keys. Needs someone signed in and the guest agent.",
@@ -458,6 +497,41 @@ func pickText(_ wanted: String, match: Int?, on vm: VirtualMachine) throws -> Te
     throw ScriptError("\"\(wanted)\" appears \(found.count) times on \(vm.name)'s screen; say which with match:\n" + list.joined(separator: "\n"))
 }
 
+func describe(_ report: InstallReport, vm: VirtualMachine) -> String {
+    var lines: [String] = []
+    if let error = report.error, report.exitCode == nil || report.kind == "exe" {
+        return "Didn't install: \(error)"
+    }
+    let kindName = ["msi": "Windows Installer (.msi)", "msix": "MSIX/AppX package", "inno": "Inno Setup", "nsis": "NSIS", "burn": "WiX Burn bundle", "exe": "an .exe"][report.kind] ?? report.kind
+    if report.timedOut {
+        lines.append("The installer (\(kindName)) was still running after \(report.seconds)s, so it was stopped. Installers that never finish in the background are usually waiting for a click: it may not support these silent switches. Try other arguments, or launch_app it to see its window.")
+    } else if let code = report.exitCode {
+        let meaning = InstallReport.meaning(of: code, kind: report.kind).map { " (\($0))" } ?? ""
+        lines.append("\(report.succeeded ? "Installed" : "The install failed") in \(vm.name): \(kindName), exit code \(code)\(meaning), \(report.seconds)s.")
+    }
+    if let error = report.error { lines.append(error) }
+    lines.append("Ran: \(report.command)")
+    func list(_ apps: [InstalledApp]) -> String {
+        apps.map { app in
+            var parts = [app.name + (app.version.map { " \($0)" } ?? "")]
+            if let publisher = app.publisher, !publisher.isEmpty { parts.append("by \(publisher)") }
+            if let location = app.location, !location.isEmpty { parts.append("in \(location)") }
+            if let uninstall = app.uninstall, !uninstall.isEmpty { parts.append("uninstall: \(uninstall)") }
+            return "- " + parts.joined(separator: ", ")
+        }.joined(separator: "\n")
+    }
+    if !report.added.isEmpty { lines.append("Now installed:\n" + list(report.added)) }
+    if !report.updated.isEmpty { lines.append("Updated:\n" + list(report.updated)) }
+    if !report.removed.isEmpty { lines.append("No longer listed:\n" + list(report.removed)) }
+    if let package = report.package { lines.append("Provisioned package: \(package). Windows adds it for each user as they sign in.") }
+    if report.added.isEmpty && report.updated.isEmpty && report.package == nil && report.succeeded {
+        lines.append("Windows' list of installed programs didn't change: it may have been installed already, be portable, or (if it installs per user) have gone into SYSTEM's profile.")
+    }
+    if let excerpt = report.logExcerpt { lines.append("From the log (\(report.log ?? "")):\n" + excerpt) }
+    else if let log = report.log { lines.append("Log in the guest: \(log)") }
+    return lines.joined(separator: "\n\n")
+}
+
 func describe(_ result: GuestCommandResult) -> String {
     var lines: [String] = []
     if result.exited {
@@ -498,6 +572,63 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
     let target = params.arguments?["vm"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
     try policy.check(params.name, on: try target.map { try utm.find($0) })
     switch params.name {
+    case "install_app":
+        let vm = try requireVM(params.arguments)
+        let installer = try requireString(params.arguments, "installer")
+        let isGuestPath = installer.range(of: #"^([A-Za-z]:\\|\\\\)"#, options: .regularExpression) != nil
+        let rawKind = params.arguments?["kind"]?.stringValue ?? InstallerKind.auto.rawValue
+        guard let kind = InstallerKind(rawValue: rawKind), kind != .exe else {
+            throw ScriptError("Unknown kind \"\(rawKind)\". Use auto, msi, msix, inno, nsis or burn (or leave it out and give arguments for other .exe installers).")
+        }
+        let timeout = max(30, min(3600, params.arguments?["timeout_seconds"]?.intValue ?? 900))
+        let arguments = params.arguments?["arguments"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        let report = try utm.installApp(hostPath: isGuestPath ? nil : try hostPath(params.arguments, "installer"),
+                                        guestPath: isGuestPath ? installer : nil,
+                                        kind: kind, arguments: arguments, timeout: timeout, in: vm)
+        return text(describe(report, vm: vm), isError: !report.succeeded)
+
+    case "start_sandbox":
+        let vm = try requireVM(params.arguments)
+        let started = try utm.startSandbox(vm, label: params.arguments?["label"]?.stringValue)
+        let kind = started.snapshot.includesRunningState ? "with its running state" : "disks only"
+        return text((["Started a sandbox on \(vm.name): snapshot \"\(started.snapshot.name)\" (\(kind)). Make any changes, then end_sandbox to roll them all back (or keep them)."] + started.notes).joined(separator: " "))
+
+    case "end_sandbox":
+        let vm = try requireVM(params.arguments)
+        let keep = params.arguments?["keep"]?.boolValue ?? false
+        guard let open = try utm.activeSandbox(of: vm) else {
+            throw ScriptError("\(vm.name) isn't in a sandbox: it has no \"\(Sandbox.prefix)\" snapshot. start_sandbox starts one.")
+        }
+        var lines: [String] = []
+        let wanted = params.arguments?["collect"]?.arrayValue?.compactMap(\.stringValue).filter { !$0.isEmpty } ?? []
+        if !wanted.isEmpty {
+            let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).dateTimeSeparator(.space).timeSeparator(.omitted))
+            let folder = try optionalHostPath(params.arguments, "collect_to")
+                ?? (NSHomeDirectory() + "/Downloads/utm-mcp/\(vm.name) \(stamp)")
+            var copied: [String] = [], failed: [String] = []
+            for guestPath in wanted {
+                let name = guestPath.split(whereSeparator: { $0 == "\\" || $0 == "/" }).last.map(String.init) ?? "file"
+                let target = (folder as NSString).appendingPathComponent(name)
+                do {
+                    try utm.copyFromGuest(guestPath: guestPath, hostPath: target, in: vm)
+                    copied.append(target)
+                } catch let error as ScriptError {
+                    try? FileManager.default.removeItem(atPath: target)
+                    failed.append("\(guestPath): \(error.message)")
+                }
+            }
+            if !failed.isEmpty && !keep {
+                throw ScriptError("Nothing was rolled back: these couldn't be copied out first, and rolling back would lose them.\n" + failed.joined(separator: "\n") + (copied.isEmpty ? "" : "\nCopied: " + copied.joined(separator: ", ")) + "\nFix the paths and end_sandbox again, or leave them out of collect.")
+            }
+            if !copied.isEmpty { lines.append("Copied to the Mac: " + copied.joined(separator: ", ") + ".") }
+            if !failed.isEmpty { lines.append("Couldn't copy: " + failed.joined(separator: "; ") + ".") }
+        }
+        let ended = try utm.endSandbox(vm, keep: keep)
+        lines.insert(ended.kept
+            ? "Kept the changes made in \(vm.name)'s sandbox and deleted its snapshot \"\(open.name)\"."
+            : "Rolled \(vm.name) back to \"\(open.name)\" and deleted that snapshot: every change made in the sandbox is gone. It's \(ended.status).", at: 0)
+        return text((lines + ended.notes).joined(separator: " "))
+
     case "list_vms":
         struct Row: Encodable { let id, name, status, backend: String; let protected: Bool? }
         return try json(try utm.listVMs().map {
@@ -513,8 +644,9 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
             throw ScriptError("\(vm.name) is \(vm.status). wait_for_vm until \(vm.status == "stopping" ? "stopped" : "paused"), then start it.")
         default: break
         }
+        let ejected = vm.status == "stopped" && ((try? utm.ejectFinishedSetup(vm)) ?? false)
         try utm.start(vm)
-        return text("\(vm.status == "paused" ? "Resumed" : "Started") \(vm.name).")
+        return text("\(vm.status == "paused" ? "Resumed" : "Started") \(vm.name).\(ejected ? " Its Windows install had finished, so the installer ISOs were taken out first: it boots straight from its disk now." : "")")
 
     case "stop_vm":
         let vm = try requireVM(params.arguments)
@@ -523,28 +655,10 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
             throw ScriptError("Unknown stop method \"\(raw)\". Use request, force or kill.")
         }
         if vm.status == "stopped" { return text("\(vm.name) is already stopped.") }
-        try utm.stop(vm, method: method)
         let wait = Double(max(0, min(600, params.arguments?["wait_seconds"]?.intValue ?? 90)))
+        let outcome = try utm.shutDown(vm, method: method, wait: wait)
         if wait == 0 { return text("Asked \(vm.name) to stop (\(method.rawValue)). Check with list_vms.") }
-        var now = try utm.wait(for: vm, status: "stopped", timeout: method == .request ? min(wait, 15) : wait)
-        var how: [String] = []
-        if method == .request && now.status == "started" && wait > 15 {
-            // An idle guest often takes the first ACPI power button press as "wake the display"
-            // (Windows does, seen live), so ask once more.
-            try utm.stop(vm, method: .request)
-            how.append("power button sent twice: the first went unanswered")
-            now = try utm.wait(for: vm, status: "stopped", timeout: min(wait - 15, 15))
-            // Windows sometimes ignores the power button altogether (seen live, twice in a row):
-            // ask the guest itself to shut down, as its Shut down command would.
-            if now.status == "started" && wait > 30 {
-                if try utm.requestGuestShutdown(vm) {
-                    how = ["the guest ignored the power button, so it was asked to shut down through its guest agent"]
-                }
-                now = try utm.wait(for: vm, status: "stopped", timeout: wait - 30)
-            } else if now.status != "stopped" && wait > 30 {
-                now = try utm.wait(for: vm, status: "stopped", timeout: wait - 30)
-            }
-        }
+        let now = outcome, how = outcome.how
         return text(now.status == "stopped"
             ? "Stopped \(vm.name) (\(method.rawValue)\(how.isEmpty ? "" : "; " + how.joined(separator: "; ")))."
             : "Asked \(vm.name) to stop (\(method.rawValue)), but after \(Int(wait))s it's \(now.status). The guest may still be shutting down (wait_for_vm until stopped) or may be ignoring the request (send stop_vm again; it also asks through the guest agent when that answers); screenshot_vm shows which. If it shows Windows installing updates, wait for it to finish; otherwise method force stops it (unsaved work in the guest is lost).")
@@ -793,9 +907,12 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         let start = a?["start"]?.boolValue ?? false
         var bootNote = ""
         if start {
-            try utm.start(vm)
-            if os == .windows11 && iso != nil && !utm.pressBootKey(vm) {
-                bootNote = " The 'Press any key to boot from CD or DVD' prompt wasn't seen, so no key was pressed: take a screenshot_vm. If it's at that prompt, press_keys enter; if it went past it to a UEFI screen, stop_vm force and start_vm, then press_keys enter as soon as the prompt shows."
+            if os == .windows11 && iso != nil {
+                if !(try utm.startBootingFromCD(vm)) {
+                    bootNote = " The 'Press any key to boot from CD or DVD' prompt wasn't seen, so no key was pressed: take a screenshot_vm. If it's at that prompt, press_keys enter; if it went past it to a UEFI screen, stop_vm force and start_vm, then press_keys enter as soon as the prompt shows."
+                }
+            } else {
+                try utm.start(vm)
             }
             vm = try utm.find(vm.id)
         }

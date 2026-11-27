@@ -356,6 +356,29 @@ extension UTM {
         return text.contains("press any key") && (text.contains("cd") || text.contains("dvd") || text.contains("boot"))
     }
 
+    /// Whether the screen shows the firmware having given up on booting: UEFI's shell, or its
+    /// boot manager saying nothing could boot.
+    static func isFirmwareFallback(_ lines: [String]) -> Bool {
+        let text = ScreenReader.normalized(lines.joined(separator: " "))
+        return text.contains("uefi interactive shell") || text.contains("shell>") || text.contains("no bootable")
+            || text.contains("boot manager") || text.contains("startup.nsh")
+    }
+
+    /// Starts `vm` and boots it from its Windows ISO: text recognition is warmed up first, then the
+    /// boot prompt is answered. If the prompt was missed and the firmware fell back to its shell, the
+    /// VM is stopped and started once more. Returns whether the prompt was answered.
+    public func startBootingFromCD(_ vm: VirtualMachine) throws -> Bool {
+        ScreenReader.warmUp()
+        try start(vm)
+        if pressBootKey(vm) { return true }
+        let lines = (try? findText(nil, on: vm, wake: false))?.map(\.text) ?? []
+        guard Self.isFirmwareFallback(lines) else { return false }
+        try stop(vm, method: .force)
+        _ = try wait(for: vm, status: "stopped", timeout: 60)
+        try start(vm)
+        return pressBootKey(vm)
+    }
+
     /// Answers a Windows ISO's "Press any key to boot from CD or DVD" right after start: watches
     /// the screen and presses Enter only while that prompt shows, stopping once it's gone. (Pressing
     /// blindly for a while can reach Windows Setup, where Enter presses its Cancel button: seen live.)
@@ -375,5 +398,46 @@ extension UTM {
             Thread.sleep(forTimeInterval: 0.4)
         }
         return seen
+    }
+}
+
+extension UTM {
+    static let setupISOName = "utm-mcp-setup.iso"
+    static let setupDoneName = "utm-mcp-setup.done"
+
+    /// Notes that a hands-off install has finished (its guest agent answered, which only happens
+    /// after the first-sign-in script has installed the guest tools).
+    func markSetupFinished(_ vm: VirtualMachine) {
+        guard let bundle = try? bundlePath(of: vm) else { return }
+        let folder = URL(fileURLWithPath: bundle)
+        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.setupISOName).path) else { return }
+        FileManager.default.createFile(atPath: folder.appendingPathComponent(Self.setupDoneName).path, contents: nil)
+    }
+
+    /// After a finished hands-off install, empties the VM's removable drives (the Windows ISO and
+    /// the setup ISO) and deletes the setup ISO, so it boots straight from its disk instead of the
+    /// firmware trying the installer first. Only for a stopped VM. Returns whether it did.
+    @discardableResult
+    public func ejectFinishedSetup(_ vm: VirtualMachine) throws -> Bool {
+        guard let bundle = try? bundlePath(of: vm) else { return false }
+        let folder = URL(fileURLWithPath: bundle)
+        let done = folder.appendingPathComponent(Self.setupDoneName)
+        guard FileManager.default.fileExists(atPath: done.path), try find(vm.id).status == "stopped" else { return false }
+        // UTM has no eject: a removable drive record without an id is a new, empty drive.
+        _ = try runner.run(tell(vm, """
+            set c to configuration of vm
+                set newDrives to {}
+                repeat with d in drives of c
+                    if (removable of d) then
+                        set end of newDrives to {removable:true, interface:(interface of d)}
+                    else
+                        set end of newDrives to {id:(id of d)}
+                    end if
+                end repeat
+                update configuration vm with {drives:newDrives}
+            """))
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent(Self.setupISOName))
+        try? FileManager.default.removeItem(at: done)
+        return true
     }
 }

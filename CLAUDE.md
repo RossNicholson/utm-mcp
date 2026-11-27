@@ -70,6 +70,19 @@ accept licence terms (Windows, guest tools) without asking.
 - Don't press the boot key blindly for a fixed time: on a second install Setup loaded within the
   window and Enter hit its Cancel button ("Are you sure you want to quit?", Ross saw it). pressBootKey
   now presses only while find_text sees "Press any key to boot from CD or DVD".
+- Running snapshots are impossible for create_vm's Windows VMs: GPU acceleration AND the NVMe disk
+  ("Suspend is not supported when an emulated NVMe device is active"). Sandboxes stop/snapshot/start.
+- Display "virtio-gpu-pci" (no ramfb) hangs Windows ARM at the firmware's "Start boot option";
+  "virtio-ramfb" (non-GL) boots fine. create_vm uses virtio-ramfb-gl.
+- UTM AppleScript has no eject and rejects `source:missing value`; a removable drive record with no id
+  (`{removable:true, interface:...}`) makes a new empty drive (ejectFinishedSetup does this).
+- The FIRST Vision text recognition in a process takes ~30 s (measured 29 s, then 0.8 s): longer
+  than the ~5 s boot prompt, so a cold server missed it and the VM fell to the UEFI shell (Ross saw
+  it). startBootingFromCD warms Vision up before starting the VM, and if the firmware still falls
+  back (UEFI shell / startup.nsh on screen) it force-stops, restarts and watches once more.
+- Windows refuses command lines over 32,767 chars ("Failed to execute helper program (Invalid
+  argument)" from UTM). Inline PowerShell is base64'd twice (~7 chars per char), so scripts over
+  1,500 bytes run from a .ps1 (UTF-8 BOM, or PS 5.1 reads it as ANSI) written to the guest.
 - Windows setup (OOBE) lists ignore typing; it offers a local account straight away here.
 - Windows won't let a launch_app window take focus: click it before typing.
 - Shutdown can take many minutes when Windows installs updates on the way down; never force it then.
@@ -88,7 +101,11 @@ through the MCP, commit + tag, report, then wait for "carry on with step N".
   en-GB formats + UK keyboard (00000809), GMT Standard Time, guest tools exit 0, agent up.
   gpu_3d run: pnputil added viogpu3d, display = "Red Hat VirtIO GPU 3D controller" and it stayed
   after the guest tools (which add viogpudo to the store only). Boot key now screen-watched.
-- Next: step 6 sandbox runs and install_app.
+- 0.10.0 step 6 install_app + start_sandbox/end_sandbox (2026-11-27). Live: msi/NSIS/Inno/Burn all
+  detected + silent on Windows 11 Dev; unknown exe, missing file, 1603 log excerpt; Mac-path copy;
+  rollback on GPU VM and NVMe VM, collect-before-rollback, refusal when a collect file is missing.
+  Also: long PowerShell via .ps1, Vision warm-up before boot key, install ISOs ejected after setup.
+- Next: step 7 run as the signed-in user.
 
 31 tools. Ross doesn't mind what happens to any VM, and anything may be installed in them
 (2026-11-27). 1.0 (signing, Homebrew tap, public repo) is approved but comes after the roadmap.

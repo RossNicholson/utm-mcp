@@ -49,6 +49,7 @@ extension UTM {
                 if current.status == "started" {
                     do {
                         let ips = try ipAddresses(of: current, timeout: 20)
+                        markSetupFinished(current)
                         if target == .agent { return outcome(true, current.status, ips.joined(separator: ", ")) }
                         if let user = try signedInUser(of: current) { return outcome(true, current.status, user) }
                         lastProblem = "The guest agent answers, but nobody is signed in to Windows yet."

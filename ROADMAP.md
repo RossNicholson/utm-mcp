@@ -20,7 +20,7 @@ commit, then move on. Order agreed with Ross on 2026-11-27.
    (UTM's guest tools + our Autounattend.xml + first-sign-in script), starts the VM and presses the
    boot key. Account, language/keyboard/time zone (the Mac's by default), no setup screens, guest
    tools; gpu_3d for the 3D driver.
-6. ✅ **Sandbox runs and install_app** — snapshot, install an .msi/.exe/.msix silently, run, collect
+6. ✅ 0.10.0 **Sandbox runs and install_app** — snapshot, install an .msi/.exe/.msix silently, run, collect
    results and logs, roll back.
 7. 🟡 **Run as the signed-in user** with output captured.
 8. ✅ **Shared folder** — a Mac folder visible inside the VM.

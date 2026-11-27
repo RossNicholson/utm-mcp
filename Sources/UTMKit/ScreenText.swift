@@ -135,6 +135,20 @@ public enum ScreenReader {
         return String(text.map { lookalikes[$0] ?? $0 })
     }
 
+    /// Loads Vision's text models. The first recognition in a process takes up to about 30 s (seen
+    /// live: 29 s, then 0.8 s), far longer than a boot prompt waits, so do this before starting a VM
+    /// whose screen has to be watched straight away.
+    public static func warmUp() {
+        guard let context = CGContext(data: nil, width: 64, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let image = context.makeImage() else { return }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        request.recognitionLanguages = ["en-GB", "en-US", "fr-FR", "de-DE", "es-ES", "it-IT", "pt-BR"]
+        try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+    }
+
     static func normalized(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")

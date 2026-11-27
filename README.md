@@ -66,12 +66,13 @@ Claude calls `create_vm` with `start: true`, then `wait_for_vm` until `agent`. I
 3. Windows installs by itself (about 15–30 minutes): edition, disk, licence, language, keyboard, time zone, account (`dev`, no password, unless you ask for others) and every setup screen are answered.
 4. At first sign-in the script installs UTM's guest tools, turns display sleep off and logs to `C:\Windows\Temp\utm-mcp-setup.log`.
 5. When the guest agent answers, `wait_for_vm` returns, and `run_command`, the file tools and `launch_app` all work.
+6. The next time utm-mcp starts the VM, it takes the installer ISOs out first, so the VM boots straight into Windows.
 
 Language, keyboard and time zone follow your Mac unless you say otherwise (`locale`, `keyboard`, `time_zone`). `unattended: false` gives the by-hand install instead.
 
 ## The tools
 
-31 tools. Every one is marked read-only or destructive, so your AI app knows which to ask you about first.
+34 tools. Every one is marked read-only or destructive, so your AI app knows which to ask you about first.
 
 | Tool | What it does |
 |---|---|
@@ -96,6 +97,8 @@ Language, keyboard and time zone follow your Mac unless you say otherwise (`loca
 | `check_command` | Gets the result of a command that was still running, even after utm-mcp has restarted. |
 | `read_guest_file` / `write_guest_file` | Reads or writes a text file inside the VM (UTF-8). |
 | `copy_to_guest` / `copy_from_guest` | Copies any file between your Mac and the VM: an installer in, a log or build out. |
+| `install_app` | Windows: installs an app silently from a file on your Mac or in the VM, with no windows to click through. It works out the silent switches for `.msi`, `.msix` and Inno Setup, NSIS and WiX Burn installers, and reports what Windows now lists as installed (name, version, publisher, folder, uninstall command), what the exit code means and, if it failed, the relevant part of the installer's log. |
+| `start_sandbox` / `end_sandbox` | Try anything and throw it away: `start_sandbox` snapshots the VM, `end_sandbox` rolls it back to exactly that point (or keeps the changes) and deletes the snapshot. `end_sandbox` can copy files out to your Mac first, so logs survive the rollback. Windows VMs (NVMe disk, GPU acceleration) can't be snapshotted while running, so they're restarted for it, which takes under a minute. |
 | `launch_app` | Windows: opens a program on the signed-in user's desktop, where you can see it and Claude can drive it. Use it to start the app you're testing. Says whether it started, exited straight away (with its exit code) or couldn't be found. |
 | `get_vm_ip` | The VM's IP addresses, to reach a server running inside it. |
 | `create_vm` | Makes a new VM ready to install from an ISO, in UTM's storage or a folder you choose (an external drive, say). `windows11` sets it up like UTM's own Windows wizard: TPM 2.0, UEFI, NVMe disk, 3D-capable display. **With a Windows ISO it installs hands-off:** a small setup disk holds an answer file that creates the account (`dev`, no password, unless you say otherwise), sets the language, keyboard and time zone (your Mac's unless you say otherwise) and skips every setup screen, then installs UTM's guest tools at first sign-in. With `start: true` it also starts the VM and presses the boot key, so `create_vm` then `wait_for_vm` until `agent` gives a ready Windows VM with no clicks. `gpu_3d` installs UTM's experimental 3D (DirectX) driver as well; `unattended: false` gives the by-hand install. |
@@ -105,7 +108,7 @@ Language, keyboard and time zone follow your Mac unless you say otherwise (`loca
 | `install_guest_tools` | Mounts UTM's Windows guest tools in the VM, downloading the latest first if needed. |
 | `delete_vm` | Deletes a stopped VM and all its files. Destructive. |
 
-Snapshots, VM settings and the file tools are all within reach of one chat: *"make a Windows 11 VM on my external drive, install it, then install my app's MSI and tell me if it starts"*.
+Snapshots, VM settings and the file tools are all within reach of one chat: *"make a Windows 11 VM on my external drive, install it, then install my app's MSI and tell me if it starts"*, or *"in a sandbox on my Windows VM, install this build of my app, check it starts, bring me its log, then roll back"*.
 
 VMs and snapshots can be named by name (any capitalisation) or UUID. If a name doesn't match, the error lists the ones that do exist.
 

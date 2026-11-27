@@ -45,9 +45,15 @@ extension UTM {
     /// Output goes through files in the guest (see `GuestSpool`), so any amount of it is safe.
     public func run(_ command: String, shell: GuestShell, arguments: [String] = [], input: String? = nil,
                     timeout: TimeInterval, in vm: VirtualMachine) throws -> GuestCommandResult {
-        let spool = GuestSpool(windows: try guestIsWindows(shell: shell, command: command, in: vm), hasInput: input != nil)
+        let long = shell == .powershell && command.utf8.count > Self.longScriptLimit
+        let spool = GuestSpool(windows: try guestIsWindows(shell: shell, command: command, in: vm), hasInput: input != nil, hasScript: long)
         if let input, let path = spool.stdin {
             try writeGuestFile(path, data: Data(input.utf8), append: false, in: vm)
+        }
+        var (command, shell, arguments) = (command, shell, arguments)
+        if let script = spool.script {
+            try writeGuestFile(script, data: Self.scriptFile(command), append: false, in: vm)
+            (command, shell, arguments) = ("powershell.exe", .none, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script])
         }
         let (path, args) = Self.spooledInvocation(command, shell: shell, arguments: arguments, spool: spool)
         let argList = args.isEmpty ? "" : " with arguments {\(args.map(appleScriptLiteral).joined(separator: ", "))}"

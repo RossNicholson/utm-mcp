@@ -10,16 +10,19 @@ public struct GuestSpool: Equatable, Sendable, Codable {
     public let stdout: String
     public let stderr: String
     public let stdin: String?
+    /// A long PowerShell script, run from this file (see `UTM.longScriptLimit`).
+    public let script: String?
 
-    public init(windows: Bool, hasInput: Bool, id: String = UUID().uuidString.prefix(12).lowercased()) {
+    public init(windows: Bool, hasInput: Bool, hasScript: Bool = false, id: String = UUID().uuidString.prefix(12).lowercased()) {
         self.windows = windows
         let base = windows ? "C:\\Windows\\Temp\\utm-mcp-\(id)" : "/tmp/utm-mcp-\(id)"
         stdout = base + ".out"
         stderr = base + ".err"
         stdin = hasInput ? base + ".in" : nil
+        script = hasScript && windows ? base + ".ps1" : nil
     }
 
-    var files: [String] { [stdout, stderr] + (stdin.map { [$0] } ?? []) }
+    var files: [String] { [stdout, stderr] + [stdin, script].compactMap { $0 } }
 }
 
 /// Spools of commands still running when run_command returned, for check_command. Kept in a
@@ -64,6 +67,19 @@ final class SpoolRegistry: @unchecked Sendable {
 extension UTM {
     /// Output shown per stream. More than this stays in the guest file, which the result names.
     static let outputLimit = 60_000
+
+    /// PowerShell scripts longer than this (UTF-8 bytes) run from a .ps1 file in the guest. Passed
+    /// inline, a script is base64-encoded twice (once itself, once inside the runner that sends
+    /// output to files), about 7 characters per character, and Windows refuses command lines over
+    /// 32,767 characters: UTM says "Failed to execute helper program (Invalid argument)" (seen live
+    /// with a 5 KB script).
+    static let longScriptLimit = 1500
+
+    /// What a long script's .ps1 holds: a UTF-8 BOM (Windows PowerShell 5.1 reads files without
+    /// one as the ANSI code page) and the settings `invocation` gives inline scripts.
+    static func scriptFile(_ script: String) -> Data {
+        Data([0xEF, 0xBB, 0xBF]) + Data(("$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [Text.Encoding]::UTF8\r\n" + script).utf8)
+    }
 
     /// powershell.exe arguments running `script`, passed as UTF-16LE base64 so nothing needs quoting.
     static func encodedPowerShell(_ script: String) -> [String] {
@@ -162,7 +178,7 @@ extension UTM {
         }
         let stdout = read(spool.stdout, "stdout")
         let stderr = read(spool.stderr, "stderr")
-        removeGuestFiles(keep ? spool.stdin.map { [$0] } ?? [] : spool.files, windows: spool.windows, in: vm)
+        removeGuestFiles(keep ? [spool.stdin, spool.script].compactMap { $0 } : spool.files, windows: spool.windows, in: vm)
         // The runner's own output, e.g. PowerShell saying the program wasn't found.
         func join(_ a: String, _ b: String) -> String { a.isEmpty ? b : b.isEmpty ? a : a + "\n" + b }
         return GuestCommandResult(pid: result.pid, exited: result.exited, exitCode: result.exitCode,
