@@ -88,4 +88,4 @@ M. ✅ 0.27.0 **Controls** — network mode, isolation and port forwards; clipbo
 ## 1.0 ✅ 2026-11-28
 
 Signed and notarised universal binary, Homebrew cask in RossNicholson/tap, public repo, GitHub
-release. Still to do: README demo (a short recording), MCP registry listing (needs an MCPB bundle).
+release. 1.0.1: Homebrew formula, Claude Desktop bundle, MCP registry. Still to do: README demo.
