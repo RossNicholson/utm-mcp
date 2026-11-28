@@ -5,3 +5,7 @@ DerivedData/
 .DS_Store
 /dist/
 build/
+
+# Notes for Claude Code: kept on this Mac only, never in the public repo
+CLAUDE.md
+CLAUDE.local.md
