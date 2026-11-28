@@ -325,13 +325,16 @@ extension UTM {
             config["Network"] = networks
         }
         // A virtual Mac's machine identifier is its serial number and hardware UUID: a copy with
-        // the same one looks like the same Mac to Apple's services, so it gets its own.
+        // the same one looks like the same Mac to Apple's services, so it gets its own. (Only on
+        // Apple silicon, the only Macs that run macOS VMs.)
+        #if arch(arm64)
         if var system = config["System"] as? [String: Any], var platform = system["MacPlatform"] as? [String: Any],
            platform["MachineIdentifier"] != nil {
             platform["MachineIdentifier"] = VZMacMachineIdentifier().dataRepresentation
             system["MacPlatform"] = platform
             config["System"] = system
         }
+        #endif
         let out = try PropertyListSerialization.data(fromPropertyList: config, format: .xml, options: 0)
         try out.write(to: url)
         return id

@@ -95,7 +95,7 @@ public enum ScreenReader {
             // (seen live: e5rtError ... 13). Once more on the CPU, which doesn't use it.
             request = makeRequest()
             if let cpu = MLComputeDevice.allComputeDevices.first(where: { if case .cpu = $0 { return true } else { return false } }) {
-                try? request.setComputeDevice(cpu, for: .main)
+                request.setComputeDevice(cpu, for: .main)
             }
             try VNImageRequestHandler(cgImage: big, options: [:]).perform([request])
         }
