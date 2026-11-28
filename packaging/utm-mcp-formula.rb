@@ -8,8 +8,10 @@ class UtmMcp < Formula
   depends_on macos: :sonoma
 
   def install
-    # A signed, notarised universal binary from the release.
+    # A signed, notarised universal binary from the release, and utm-mcp Helper, which it copies
+    # into macOS guests (it looks for it in ../libexec).
     bin.install "utm-mcp"
+    libexec.install "utm-mcp Helper.app"
   end
 
   def caveats

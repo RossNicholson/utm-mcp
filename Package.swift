@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "utm-mcp", targets: ["utm-mcp"]),
+        .executable(name: "utm-mcp-helper", targets: ["utm-mcp-helper"]),
     ],
     dependencies: [
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "0.12.1"),
@@ -21,6 +22,8 @@ let package = Package(
                 .product(name: "MCP", package: "swift-sdk"),
             ]
         ),
+        // Runs inside macOS guests, for the mouse and controls (see its main.swift).
+        .executableTarget(name: "utm-mcp-helper"),
         .testTarget(name: "UTMKitTests", dependencies: ["UTMKit"], resources: [.copy("Fixtures")]),
     ]
 )

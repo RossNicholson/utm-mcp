@@ -167,6 +167,9 @@ extension UTM {
     /// here with UTM's mouse (the script only finds it), the others in the guest.
     public func uiAutomation(_ search: UISearch, limit: Int = 30, action: UIAction? = nil, pick: Int? = nil, value: String? = nil,
                              elevated: Bool = false, in vm: VirtualMachine) throws -> UIResult {
+        if Self.usesSSH(vm) {
+            return try macUIAutomation(search, limit: limit, action: action, pick: pick, value: value, in: vm)
+        }
         if let type = search.controlType, !Self.controlTypes.contains(where: { $0.caseInsensitiveCompare(type) == .orderedSame }) {
             throw ScriptError("Unknown control_type \"\(type)\". Use one of: \(Self.controlTypes.joined(separator: ", ")).")
         }
@@ -181,9 +184,17 @@ extension UTM {
             let total: Int; let timedOut: Bool; let acted: UIElement?; let elements: [UIElement]?
         }
         let raw = try JSONDecoder().decode(Raw.self, from: Data(line.dropFirst("UTMJSON:".count).utf8))
+        return try finishUIResult(total: raw.total, timedOut: raw.timedOut, acted: raw.acted, elements: raw.elements ?? [],
+                                  search: search, limit: limit, action: action, pick: pick, in: vm)
+    }
+
+    /// Scales what the guest found into screenshot pixels and, for click, clicks the one chosen
+    /// with UTM's mouse.
+    func finishUIResult(total: Int, timedOut: Bool, acted rawActed: UIElement?, elements rawElements: [UIElement],
+                        search: UISearch, limit: Int, action: UIAction?, pick: Int?, in vm: VirtualMachine) throws -> UIResult {
         let size = try screenSize(of: vm)
-        var elements = (raw.elements ?? []).map { $0.scaled(size) }
-        var acted = raw.acted?.scaled(size)
+        var elements = rawElements.map { $0.scaled(size) }
+        var acted = rawActed?.scaled(size)
         if action == .click, !elements.isEmpty {
             let exact = elements.filter { search.name != nil && $0.name == search.name }
             let chosen: UIElement? = if let pick { pick <= elements.count ? elements[pick - 1] : nil }
@@ -195,6 +206,6 @@ extension UTM {
             }
             elements = Array(elements.prefix(limit))
         }
-        return UIResult(elements: elements, total: raw.total, timedOut: raw.timedOut, acted: acted)
+        return UIResult(elements: elements, total: total, timedOut: timedOut, acted: acted)
     }
 }

@@ -127,3 +127,20 @@ private func syntaxError(_ script: String) -> String? {
     #expect(UTM.refusedMacShareReason("/Users/dev/Share") == nil)
     #expect(UTM.refusedMacShareReason("/Users/Shared/utm-mcp") == nil)
 }
+
+@Test func helperScriptsParse() {
+    #expect(syntaxError(UTM.helperInstallScript) == nil)
+    #expect(syntaxError(UTM.helperRequestScript) == nil)
+    #expect(UTM.helperInstallScript.contains("LimitLoadToSessionType"))
+}
+
+@Test func helperInfoPlistMatchesThePackagingCopy() throws {
+    let packaging = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("packaging/helper/Info.plist")
+    let file = try String(contentsOf: packaging, encoding: .utf8)
+    #expect(file.trimmingCharacters(in: .whitespacesAndNewlines) == UTM.helperInfoPlist.trimmingCharacters(in: .whitespacesAndNewlines))
+    let plist = try PropertyListSerialization.propertyList(from: Data(file.utf8), format: nil) as? [String: Any]
+    #expect(plist?["CFBundleIdentifier"] as? String == UTM.helperIdentifier)
+    #expect(plist?["CFBundleExecutable"] as? String == "utm-mcp-helper")
+    #expect(plist?["LSUIElement"] as? Bool == true)
+}

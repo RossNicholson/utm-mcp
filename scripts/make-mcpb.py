@@ -35,6 +35,10 @@ if out.exists():
     shutil.rmtree(out)
 (out / "server").mkdir(parents=True)
 shutil.copy2(binary, out / "server/utm-mcp")
+helper = pathlib.Path(binary).parent / "utm-mcp Helper.app"
+if helper.exists():
+    # Next to the binary, where it looks for it.
+    shutil.copytree(helper, out / "server/utm-mcp Helper.app", symlinks=True)
 shutil.copy2(icon, out / "icon.png")
 shutil.copy2(repo / "LICENSE", out / "LICENSE")
 (out / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")

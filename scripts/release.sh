@@ -42,6 +42,11 @@ BIN="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/utm-mc
 rm -rf build/dist && mkdir -p build/dist
 cp "$BIN" build/dist/utm-mcp
 cp LICENSE build/dist/
+# utm-mcp Helper: copied into macOS guests for the mouse and controls (see Sources/utm-mcp-helper).
+HELPER_APP="build/dist/utm-mcp Helper.app"
+mkdir -p "$HELPER_APP/Contents/MacOS"
+cp "$(dirname "$BIN")/utm-mcp-helper" "$HELPER_APP/Contents/MacOS/utm-mcp-helper"
+cp packaging/helper/Info.plist "$HELPER_APP/Contents/Info.plist"
 
 step "Signing"
 IDENTITY="$(security find-identity -v -p codesigning | grep "Developer ID Application" | tail -1 | awk '{print $2}')"
@@ -55,10 +60,14 @@ SIGN_INFO="$(codesign -dvv --entitlements - build/dist/utm-mcp 2>&1)"
 [[ "$SIGN_INFO" == *"runtime"* ]] || fail "hardened runtime is off"
 [[ "$SIGN_INFO" == *"automation.apple-events"* ]] || fail "missing the Apple Events entitlement"
 [[ "$(build/dist/utm-mcp --version)" == *"$VERSION"* ]] || fail "signed binary doesn't report $VERSION"
+codesign --force --options runtime --timestamp --identifier "$BUNDLE_ID.helper" \
+  --sign "$IDENTITY" "$HELPER_APP" || fail "signing the helper failed"
+codesign --verify --strict --deep --verbose=2 "$HELPER_APP" || fail "the helper's signature doesn't verify"
+[[ "$(codesign -dvv "$HELPER_APP" 2>&1)" == *"Authority=Developer ID Application"* ]] || fail "the helper isn't Developer ID signed"
 
 ZIP="build/utm-mcp-$VERSION.zip"
 rm -f "$ZIP"
-(cd build/dist && /usr/bin/zip -q -X "../utm-mcp-$VERSION.zip" utm-mcp LICENSE)
+(cd build/dist && /usr/bin/zip -q -X -r -y "../utm-mcp-$VERSION.zip" utm-mcp "utm-mcp Helper.app" LICENSE)
 
 step "Notarising (a few minutes)"
 if [[ -n "${NOTARY_KEY_P8:-}" && -n "${NOTARY_KEY_ID:-}" && -n "${NOTARY_ISSUER_ID:-}" ]]; then
@@ -120,7 +129,8 @@ fi
 # utm-mcp is a command-line tool, so it's a formula (it was a cask in 1.0.0).
 FORMULA="$TAP/Formula/$CASK.rb"
 mkdir -p "$TAP/Formula"
-[[ -f "$FORMULA" ]] || cp packaging/utm-mcp-formula.rb "$FORMULA"
+# The template is the source of truth for everything but the url and sha256 filled in below.
+cp packaging/utm-mcp-formula.rb "$FORMULA"
 /usr/bin/sed -i '' -E \
   -e "s#/download/v[^/]+/utm-mcp-[^\"]+\\.zip#/download/v$VERSION/utm-mcp-$VERSION.zip#" \
   -e "s/^  sha256 \".*\"/  sha256 \"$SHA\"/" "$FORMULA"

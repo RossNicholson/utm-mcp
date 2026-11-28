@@ -162,6 +162,7 @@ extension UTM {
 
     /// Moves, drags or scrolls with the mouse in a Windows guest. Positions are screenshot pixels.
     public func mouse(_ action: MouseAction, elevated: Bool = false, in vm: VirtualMachine) throws {
+        if Self.usesSSH(vm) { return try macMouse(action, in: vm) }
         func point(_ x: Int, _ y: Int) throws -> (Int, Int) { try guestPoint(x, y, on: vm) }
         let real: MouseAction
         switch action {
