@@ -27,6 +27,17 @@ tools) without asking.
 - 0.15–0.22: the independent review's "Hardening before 1.0" chunks A–H (2026-11-27).
 - 0.23.0: chunk I, launch housekeeping (LICENSE, README install and limits, these notes, CI that
   only runs once the repo is public, CHANGELOG).
-- Next: 1.0 (Developer ID signing + notarisation, Homebrew tap, public repo, MCP registry), when
-  Ross says. For fun later: Steam and a game on Windows 11 Dev (`collect_diagnostics` with dxdiag
-  is ready for it).
+- 0.24–0.27: the second review's chunks J (security), K (protocol), L (bugs), M (controls:
+  network/lockdown/disposable/tool and VM limits/activity log), 2026-11-28, all live-tested.
+- Release tooling ready (2026-11-28): `scripts/release.sh` (universal build, hardened runtime +
+  Apple Events entitlement, notarised zip, waits for Gatekeeper, `--publish` makes the GitHub
+  release and bumps the tap), `.github/workflows/release.yml` (v1.x tags only),
+  `packaging/utm-mcp.rb` (cask draft, copied into the tap on first publish). A local run of
+  0.27.0 notarised fine; Gatekeeper saw the ticket about 5 minutes after Apple accepted it (before
+  that a quarantined copy gets the "Not Opened" dialog, so never run one straight away).
+  Local notarising: NOTARY_KEY_P8=~/.appstoreconnect/private_keys/AuthKey_52UJM4ZX2W.p8,
+  NOTARY_KEY_ID=52UJM4ZX2W, NOTARY_ISSUER_ID from the app-store-connect memory; sign unsandboxed.
+- Waiting on Ross for 1.0: make the repo public, set the six release secrets on it (same as the
+  Mac apps), then bump to 1.0.0 + CHANGELOG and push tag v1.0.0. MCP registry needs an MCPB
+  bundle (it has no Homebrew package type): after 1.0. For fun later: Steam and a game on
+  Windows 11 Dev (needs Ross to sign in to Steam).
