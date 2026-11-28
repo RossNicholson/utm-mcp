@@ -40,6 +40,8 @@ public struct VMDetails: Codable, Sendable {
     /// Where share_folder has its folder mounted on the Mac, if it does.
     public var sharedFolderMount: String?
     public var protected: Bool?
+    /// Network mode, isolation, port forwards, clipboard and folder sharing (QEMU).
+    public var networkSettings: NetworkSettings?
 }
 
 extension UTM {

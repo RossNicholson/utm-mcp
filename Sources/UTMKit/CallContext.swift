@@ -56,6 +56,14 @@ public final class CallContext: @unchecked Sendable {
         if current?.isCancelled == true { throw Cancelled() }
     }
 
+    /// Runs `work` as if no call were running, so a cancelled call can still put things back.
+    public static func ignoringCancel<T>(_ work: () throws -> T) rethrows -> T {
+        let saved = Thread.current.threadDictionary[key]
+        Thread.current.threadDictionary.removeObject(forKey: key)
+        defer { if let saved { Thread.current.threadDictionary[key] = saved } }
+        return try work()
+    }
+
     /// Sleeps, waking early (and throwing) if the call is cancelled.
     public static func pause(_ seconds: TimeInterval) throws {
         let end = Date().addingTimeInterval(seconds)

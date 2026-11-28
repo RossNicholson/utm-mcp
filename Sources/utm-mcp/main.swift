@@ -3,7 +3,7 @@ import Logging
 import MCP
 import UTMKit
 
-let version = "0.26.0"
+let version = "0.27.0"
 let utm = UTM()
 
 if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {
@@ -55,6 +55,75 @@ final class Protection: @unchecked Sendable {
     func isProtected(_ vm: VirtualMachine) -> Bool { policy.isProtected(vm, pinned: ids) }
 }
 let protection = Protection()
+
+/// --vm: which VMs may be seen and used. VMs matched by name are pinned to their UUID (so a
+/// rename doesn't hide or reveal one), and VMs this server makes are added.
+final class Visibility: @unchecked Sendable {
+    private let lock = NSLock()
+    private var extra: Set<String> = []
+    func add(_ vm: VirtualMachine) { _ = lock.withLock { extra.insert(vm.id.uppercased()) } }
+    func allows(_ vm: VirtualMachine) -> Bool {
+        guard !policy.onlyVMs.isEmpty else { return true }
+        let ok = policy.allowsVM(vm, extra: lock.withLock { extra })
+        if ok { add(vm) }
+        return ok
+    }
+}
+let visibility = Visibility()
+
+/// The activity log: one JSON line per tool call, so the person can see what was done to their
+/// VMs. Text that may be private (passwords, file contents, typed text, input) is left out.
+final class ActivityLog: @unchecked Sendable {
+    private let lock = NSLock()
+    let path: String?
+    init(path: String?) { self.path = path }
+
+    static let privateKeys: Set<String> = ["password", "content", "input", "value", "ssh_key"]
+
+    static func redacted(_ tool: String, _ arguments: [String: Value]?) -> [String: Value] {
+        var out: [String: Value] = [:]
+        for (key, value) in arguments ?? [:] {
+            if privateKeys.contains(key) || (tool == "type_text" && key == "text") {
+                out[key] = .string("(\(value.stringValue?.count ?? 0) characters left out)")
+            } else {
+                out[key] = value
+            }
+        }
+        return out
+    }
+
+    func record(tool: String, arguments: [String: Value]?, started: Date, result: CallTool.Result?, cancelled: Bool) {
+        guard let path else { return }
+        var summary = ""
+        for case .text(let t, _, _) in result?.content ?? [] { summary = String(t.prefix(300)); break }
+        let entry: [String: Value] = [
+            "time": .string(ISO8601DateFormatter().string(from: started)),
+            "tool": .string(tool),
+            "arguments": .object(Self.redacted(tool, arguments)),
+            "seconds": .double((Date().timeIntervalSince(started) * 10).rounded() / 10),
+            "outcome": .string(cancelled ? "cancelled" : result?.isError == true ? "error" : "ok"),
+            "summary": .string(summary),
+        ]
+        guard var line = try? JSONEncoder().encode(Value.object(entry)) else { return }
+        line.append(UInt8(ascii: "\n"))
+        lock.withLock {
+            let url = URL(fileURLWithPath: path)
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? nil, size > 10_000_000 {
+                try? FileManager.default.removeItem(atPath: path + ".1")
+                try? FileManager.default.moveItem(atPath: path, toPath: path + ".1")
+            }
+            if !FileManager.default.fileExists(atPath: path) {
+                FileManager.default.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600])
+            }
+            guard let handle = try? FileHandle(forWritingTo: url) else { return }
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: line)
+        }
+    }
+}
+let activity = ActivityLog(path: policy.logFile)
 
 // MARK: Tool definitions
 
@@ -121,8 +190,8 @@ let tools: [Tool] = [
     Tool(
         name: "start_vm",
         title: "Start VM",
-        description: "Start a stopped VM, or resume a suspended one. Returns as soon as UTM has started it: use wait_for_vm (until agent or signed_in) before guest commands or launch_app.",
-        inputSchema: schema(["vm": vmArgument()], required: ["vm"]),
+        description: "Start a stopped VM, or resume a suspended one. Returns as soon as UTM has started it: use wait_for_vm (until agent or signed_in) before guest commands or launch_app. With disposable true, nothing the VM does is saved: when it stops, its disks are as they were (a quick throwaway run; start_sandbox also keeps snapshots and logs).",
+        inputSchema: schema(["vm": vmArgument(), "disposable": .object(["type": "boolean", "description": "Don't save any changes: they're thrown away when the VM stops. Defaults to false."])], required: ["vm"]),
         annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false)
     ),
     Tool(
@@ -476,7 +545,7 @@ let tools: [Tool] = [
     Tool(
         name: "configure_vm",
         title: "Configure VM",
-        description: "Change a stopped VM's name, memory, CPU cores or notes, or grow its disk (disks can't shrink; the guest OS then has to extend its partition). Leave out what shouldn't change.",
+        description: "Change a stopped VM's name, memory, CPU cores or notes, grow its disk (disks can't shrink; the guest OS then has to extend its partition), or change how it reaches the network and the Mac: network mode, isolation from the Mac, port forwards, clipboard and folder sharing (lockdown true turns all of that off at once). Leave out what shouldn't change. get_vm shows the current settings.",
         inputSchema: schema([
             "vm": vmArgument(),
             "name": .object(["type": "string", "description": "New name."]),
@@ -484,6 +553,17 @@ let tools: [Tool] = [
             "cpu_cores": .object(["type": "integer", "minimum": 1, "maximum": 64, "description": "CPU cores."]),
             "notes": .object(["type": "string", "description": "Notes shown in UTM."]),
             "disk_gb": .object(["type": "integer", "minimum": 1, "description": "New, larger size of the main disk in GiB."]),
+            "network": .object(["type": "string", "enum": .array(NetworkSettings.modes.map { .string($0) }), "description": "shared: internet and the Mac (UTM's default). host: the Mac only, no internet. emulated: QEMU's own network, needed for port_forwards (the Mac then reaches the guest only through them). bridged: on the Mac's own network."]),
+            "isolate": .object(["type": "boolean", "description": "Cut the guest off from the Mac on a shared or host network (it can't reach the Mac, nor the Mac it, so share_folder stops working). The guest agent still works."]),
+            "port_forwards": .object(["type": "array", "description": "Replaces the port forwards (network emulated only), e.g. [{\"host_port\": 2222, \"guest_port\": 22}]. An empty array removes them.", "items": .object(["type": "object", "properties": .object([
+                "host_port": .object(["type": "integer", "minimum": 1, "maximum": 65535]),
+                "guest_port": .object(["type": "integer", "minimum": 1, "maximum": 65535]),
+                "protocol": .object(["type": "string", "enum": ["TCP", "UDP"]]),
+                "host_address": .object(["type": "string", "description": "Mac address to listen on, e.g. 127.0.0.1. Defaults to every interface."]),
+            ]), "required": ["host_port", "guest_port"]])]),
+            "clipboard": .object(["type": "boolean", "description": "UTM's clipboard sharing between the Mac and the guest (needs the guest tools)."]),
+            "folder_sharing": .object(["type": "boolean", "description": "UTM's own folder sharing (WebDAV). false turns it off."]),
+            "lockdown": .object(["type": "boolean", "description": "true: no internet, no way to reach the Mac, no clipboard or folder sharing (network host, isolate, clipboard and folder_sharing off). For software that shouldn't be trusted. Commands and screenshots still work (the guest agent doesn't use the network)."]),
         ], required: ["vm"]),
         annotations: .init(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false)
     ),
@@ -529,6 +609,7 @@ let tools: [Tool] = [
         inputSchema: schema([
             "vm": vmArgument(),
             "label": .object(["type": "string", "description": "What's being tried, e.g. 'Installer test 2.4.1'. Shown in list_snapshots."]),
+            "lockdown": .object(["type": "boolean", "description": "Also cut the VM off for the sandbox: no internet, no way to reach the Mac, no clipboard or folder sharing, for software that shouldn't be trusted. end_sandbox puts the network back. Needs a restart (done for you). Defaults to false."]),
         ], required: ["vm"]),
         annotations: .init(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true)
     ),
@@ -794,12 +875,23 @@ func requireVM(_ arguments: [String: Value]?) throws -> VirtualMachine {
     guard let nameOrID = arguments?["vm"]?.stringValue, !nameOrID.isEmpty else {
         throw ScriptError("Missing the vm argument (a VM name or UUID).")
     }
-    return try utm.find(nameOrID)
+    return try findVM(nameOrID)
+}
+
+/// A VM by name or UUID, if this server may use it (--vm). Others are reported as not there.
+func findVM(_ nameOrID: String) throws -> VirtualMachine {
+    let hidden = ScriptError("No VM called \"\(nameOrID)\" that utm-mcp may use (it was started with --vm). list_vms shows the ones it can.")
+    let vm: VirtualMachine
+    do { vm = try utm.find(nameOrID) } catch let error as ScriptError {
+        throw policy.onlyVMs.isEmpty ? error : hidden
+    }
+    guard visibility.allows(vm) else { throw hidden }
+    return vm
 }
 
 func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
     try utm.checkVersion()
-    let target = try params.arguments?["vm"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }.map { try utm.find($0) }
+    let target = try params.arguments?["vm"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }.map { try findVM($0) }
     protection.pin(seeing: target)
     try policy.check(params.name, on: target, pinned: protection.ids)
     switch params.name {
@@ -863,7 +955,8 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 
     case "start_sandbox":
         let vm = try requireVM(params.arguments)
-        let started = try utm.startSandbox(vm, label: params.arguments?["label"]?.stringValue, agentTimeout: policy.capped(900))
+        let started = try utm.startSandbox(vm, label: params.arguments?["label"]?.stringValue,
+                                           lockdown: params.arguments?["lockdown"]?.boolValue ?? false, agentTimeout: policy.capped(900))
         let kind = started.snapshot.includesRunningState ? "with its running state" : "disks only"
         return text((["Started a sandbox on \(vm.name): snapshot \"\(started.snapshot.name)\" (\(kind)). Make any changes, then end_sandbox to roll them all back (or keep them)."] + started.notes).joined(separator: " "))
 
@@ -908,7 +1001,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
     case "list_vms":
         struct Row: Encodable { let id, name, status, backend: String; let protected: Bool? }
         struct List: Encodable { let vms: [Row] }
-        let rows = try utm.listVMs().map {
+        let rows = try utm.listVMs().filter(visibility.allows).map {
             Row(id: $0.id, name: $0.name, status: $0.status, backend: $0.backend, protected: protection.isProtected($0) ? true : nil)
         }
         let missing = protection.unmatched
@@ -927,6 +1020,11 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         let tidy = vm.status == "stopped" && !protection.isProtected(vm)
         let seedRemoved = tidy && ((try? utm.removeFinishedSeed(vm)) ?? false)
         let ejected = tidy && ((try? utm.ejectFinishedSetup(vm)) ?? false)
+        if params.arguments?["disposable"]?.boolValue == true {
+            guard vm.status == "stopped" else { throw ScriptError("\(vm.name) is \(vm.status): a disposable start needs it stopped (a suspended VM resumes with its changes).") }
+            try utm.startDisposable(vm)
+            return text("Started \(vm.name) disposably: nothing it does is saved, and when it stops its disks are as they were.\((seedRemoved || ejected) ? " (Its finished setup media were taken out first.)" : "")")
+        }
         try utm.start(vm)
         let tidied = seedRemoved ? " Its first-boot setup had finished, so its cloud-init seed disk was taken out first." : ejected ? " Its Windows install had finished, so the installer ISOs were taken out first: it boots straight from its disk now." : ""
         return text("\(vm.status == "paused" ? "Resumed" : "Started") \(vm.name).\(tidied)")
@@ -1290,6 +1388,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         let vm = try requireVM(params.arguments)
         var details = try utm.details(of: vm)
         details.protected = protection.isProtected(vm) ? true : nil
+        if vm.backend == "qemu" { details.networkSettings = try? utm.networkSettings(of: vm) }
         return try structured(details)
 
     case "launch_app":
@@ -1343,6 +1442,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
             architecture: params.arguments?["architecture"]?.stringValue ?? "aarch64",
             folder: folder, windowsSetup: setup)
         var vm = try utm.createVM(spec)
+        visibility.add(vm)
         let path = (try? utm.bundlePath(of: vm)) ?? "UTM's storage"
         let start = a?["start"]?.boolValue ?? false
         var bootNote = ""
@@ -1374,6 +1474,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
     case "clone_vm":
         let vm = try requireVM(params.arguments)
         let done = try utm.clone(vm, as: try requireString(params.arguments, "name"), toFolder: try optionalHostPath(params.arguments, "folder", writing: true))
+        visibility.add(done.vm)
         let took = done.seconds < 2 ? "under 2s" : "\(done.seconds)s"
         let cost = done.copyOnWrite
             ? "It's an APFS clone (\(took)): it shares its \(Volumes.gigabytes(done.size)) of unchanged data with \(vm.name), so it only takes space for what changes in it. delete_vm gets rid of it."
@@ -1404,8 +1505,31 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
             try utm.growDisk(vm, toGiB: disk)
             changed.append("disk \(disk) GiB (extend the partition inside the guest to use it)")
         }
-        guard !changed.isEmpty else { throw ScriptError("Nothing to change: give name, memory_mb, cpu_cores, notes or disk_gb.") }
-        return text("Updated \(vm.name): \(changed.joined(separator: ", ")).")
+        let networkKeys = ["network", "isolate", "port_forwards", "clipboard", "folder_sharing", "lockdown"]
+        if networkKeys.contains(where: { args?[$0] != nil }) {
+            var settings = try utm.networkSettings(of: vm)
+            if args?["lockdown"]?.boolValue == true { settings = .lockdown }
+            if let mode = args?["network"]?.stringValue { settings.mode = mode.lowercased() }
+            if let isolate = args?["isolate"]?.boolValue { settings.isolated = isolate }
+            if let clipboard = args?["clipboard"]?.boolValue { settings.clipboard = clipboard }
+            if let sharing = args?["folder_sharing"]?.boolValue { settings.folderSharing = sharing ? "WebDAV" : "none" }
+            if let raw = args?["port_forwards"] {
+                guard let list = raw.arrayValue else { throw ScriptError("port_forwards must be an array of {host_port, guest_port}.") }
+                settings.portForwards = try list.map { item in
+                    guard case .object(let f) = item else { throw ScriptError("Each port forward is an object like {\"host_port\": 2222, \"guest_port\": 22}.") }
+                    return PortForward(proto: f["protocol"]?.stringValue ?? "TCP",
+                                       hostPort: try requireInt(f, "host_port", in: 1...65535), guestPort: try requireInt(f, "guest_port", in: 1...65535),
+                                       hostAddress: f["host_address"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 })
+                }
+                // Forwards need the emulated network: switch to it unless told otherwise.
+                if !settings.portForwards.isEmpty && args?["network"] == nil { settings.mode = "emulated" }
+            }
+            try utm.setNetwork(vm, to: settings)
+            let forwards = settings.portForwards.map { "\($0.proto) \($0.hostAddress ?? "") \($0.hostPort) → guest \($0.guestPort)".replacingOccurrences(of: "  ", with: " ") }
+            changed.append("network \(settings.mode)\(settings.isolated ? ", isolated from the Mac" : ""), clipboard \(settings.clipboard ? "on" : "off"), folder sharing \(settings.folderSharing == "none" ? "off" : "on")\(forwards.isEmpty ? "" : ", port forwards " + forwards.joined(separator: ", "))")
+        }
+        guard !changed.isEmpty else { throw ScriptError("Nothing to change: give name, memory_mb, cpu_cores, notes, disk_gb or a network setting.") }
+        return text("Updated \(vm.name): \(changed.joined(separator: "; ")).")
 
     case "set_iso":
         let vm = try requireVM(params.arguments)
@@ -1426,6 +1550,10 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 
 // MARK: Server
 
+if Set(tools.map(\.name)) != Policy.allTools {
+    FileHandle.standardError.write(Data("utm-mcp: Policy.allTools is out of date with the tool list.\n".utf8))
+}
+
 // The first text recognition in a process takes ~30 s while macOS loads Vision's models, so a
 // first find_text would miss short-lived screens. Load them now, in the background.
 DispatchQueue.global(qos: .utility).async { ScreenReader.warmUp() }
@@ -1439,7 +1567,7 @@ let instructions = """
 
     Inside the guest: run_command (Windows runs as SYSTEM unless as_user; long jobs return a pid for check_command), read_guest_file, write_guest_file, copy_to_guest, copy_from_guest (files or folders), install_app for silent Windows installs, collect_diagnostics after a crash.
 
-    Trying things safely: start_sandbox before a risky change, end_sandbox to roll back (collect copies logs out first). clone_vm makes instant APFS copies.
+    Trying things safely: start_sandbox before a risky change, end_sandbox to roll back (collect copies logs out first); lockdown true also cuts the VM off from the internet and the Mac for untrusted software. start_vm disposable true runs a VM without saving anything. clone_vm makes instant APFS copies. configure_vm changes network mode, isolation, port forwards and clipboard sharing.
 
     New VMs: create_vm os ubuntu/debian/fedora is ready in about a minute; os windows11 with an ISO installs hands-off in 15-30 minutes (then wait_for_vm until agent, wait_seconds 1800).
 
@@ -1504,6 +1632,7 @@ await server.withMethodHandler(CallTool.self) { params in
         // The client cancelled: stop what the call is running.
         call.cancel()
     }
+    activity.record(tool: params.name, arguments: params.arguments, started: started, result: result, cancelled: call.isCancelled)
     // A cancelled request gets no reply (MCP spec); the SDK leaves it unanswered on this error.
     if call.isCancelled { throw CancellationError() }
     return result
@@ -1575,6 +1704,7 @@ func createCloudVM(name: String, distro: CloudDistro, arguments: [String: Value]
     var vm = try utm.createCloudVM(name: name, image: image, setup: setup,
                                    memoryMiB: try intArgument(a, "memory_mb", in: memoryRange) ?? 4096, cpuCores: try intArgument(a, "cpu_cores", in: coreRange) ?? 4,
                                    diskGiB: try intArgument(a, "disk_gb", in: diskRange) ?? 32, folder: try optionalHostPath(a, "folder", writing: true))
+    visibility.add(vm)
     let path = (try? utm.bundlePath(of: vm)) ?? "UTM's storage"
     var lines = ["Created \(vm.name) (\(vm.id)) at \(path) from \(what)\(downloadNote): user \(setup.username) (sudo without a password\(password == nil ? "; no password, signed in on the VM's screen" : "")), hostname \(setup.hostname)\(keys.isEmpty ? "" : ", \(keys.count) SSH key\(keys.count == 1 ? "" : "s")")\(packages.isEmpty ? "" : ", plus \(packages.joined(separator: ", "))")."]
     guard a?["start"]?.boolValue ?? true else {

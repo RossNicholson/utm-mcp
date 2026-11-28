@@ -69,7 +69,7 @@ L. ✅ 0.26.0 **Bugs** — exact matches only in waits and clicks; tabs and new 
    everywhere; cancelled sandboxes restart the VM; spool reads that fail keep the output; start_vm
    ejects only our ISOs; as_user tidy-up spares launch_app; keyboard variants; Linux appends 644;
    failed clones tidied; friendlier AppleScript errors; UTM version check.
-M. **Controls** — network mode, isolation and port forwards; clipboard and sharing switches; a
+M. ✅ 0.27.0 **Controls** — network mode, isolation and port forwards; clipboard and sharing switches; a
    lockdown sandbox; disposable starts; an activity log; tools switched on or off; a VM allow list.
 
 ## Later

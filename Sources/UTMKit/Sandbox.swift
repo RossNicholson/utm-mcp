@@ -83,11 +83,12 @@ extension UTM {
 
     /// Takes the sandbox snapshot. A running VM with GPU acceleration can't be snapshotted, so it
     /// is shut down, snapshotted and started again (waiting up to `agentTimeout` for its agent).
-    public func startSandbox(_ vm: VirtualMachine, label: String?, agentTimeout: TimeInterval = 900) throws -> SandboxStarted {
+    public func startSandbox(_ vm: VirtualMachine, label: String?, lockdown: Bool = false, agentTimeout: TimeInterval = 900) throws -> SandboxStarted {
         if let open = try activeSandbox(of: vm) {
             throw ScriptError("\(vm.name) is already in a sandbox (snapshot \"\(open.name)\", taken \(open.created.formatted(date: .abbreviated, time: .shortened))). end_sandbox it first: keep true to keep the changes, or leave keep out to roll them back.")
         }
         let name = Sandbox.snapshotName(label: label)
+        if lockdown { return try startLockedSandbox(vm, name: name, agentTimeout: agentTimeout) }
         do {
             let snapshot = try createSnapshot(of: vm, named: name)
             return SandboxStarted(snapshot: snapshot, restarted: false, notes: [])
@@ -123,6 +124,68 @@ extension UTM {
         }
     }
 
+    static let sandboxNetworkFile = "utm-mcp-sandbox-network.json"
+
+    /// A sandbox with the network locked down (no internet, no Mac, no clipboard or folder
+    /// sharing), for trying software that shouldn't be trusted. The VM's own settings are kept in
+    /// its bundle and put back by end_sandbox. Settings only change while stopped, so a running
+    /// VM is shut down and started again.
+    func startLockedSandbox(_ vm: VirtualMachine, name: String, agentTimeout: TimeInterval) throws -> SandboxStarted {
+        guard vm.backend == "qemu" else { throw ScriptError("Lockdown sandboxes need a QEMU VM.") }
+        let wasRunning = vm.status == "started"
+        guard wasRunning || vm.status == "stopped" else {
+            throw ScriptError("\(vm.name) is \(vm.status). Start or stop it first, then start_sandbox.")
+        }
+        var notes: [String] = []
+        if wasRunning {
+            let down = try shutDown(vm, method: .request, wait: 120)
+            guard down.stopped else {
+                throw ScriptError("A lockdown sandbox changes \(vm.name)'s network, which needs it stopped, but it didn't shut down within 120s (it's \(down.status)). Stop it with stop_vm, then start_sandbox again.")
+            }
+            notes.append("\(vm.name) was shut down to lock its network down, snapshotted (disks only) and started again.")
+        }
+        let before = try networkSettings(of: vm)
+        let saved = URL(fileURLWithPath: try bundlePath(of: vm)).appendingPathComponent(Self.sandboxNetworkFile)
+        let snapshot: Snapshot
+        do {
+            try JSONEncoder().encode(before).write(to: saved, options: .atomic)
+            try setNetwork(vm, to: .lockdown)
+            try? ejectFinishedSetup(vm)
+            snapshot = try createSnapshot(of: vm, named: name)
+        } catch {
+            CallContext.ignoringCancel {
+                try? setNetwork(vm, to: before)
+                try? FileManager.default.removeItem(at: saved)
+                if wasRunning { try? start(vm) }
+            }
+            throw error
+        }
+        notes.append("Locked down: no internet, no way to reach the Mac, no clipboard or folder sharing (was: \(before.mode)\(before.isolated ? ", isolated" : "")\(before.clipboard ? ", clipboard on" : "")). The guest agent still works, so commands, files and screenshots do; share_folder doesn't. end_sandbox puts the network back.")
+        if wasRunning {
+            try start(vm)
+            let ready = try waitFor(vm, until: .agent, timeout: agentTimeout)
+            notes.append(ready.reached
+                ? "Its guest agent answered after \(ready.seconds)s."
+                : "Its guest agent hadn't answered after \(ready.seconds)s; wait_for_vm until agent before guest commands.")
+        }
+        return SandboxStarted(snapshot: snapshot, restarted: wasRunning, notes: notes)
+    }
+
+    /// Puts back the network a lockdown sandbox saved, if there is one. The VM must be stopped.
+    /// Returns a note when it did.
+    func restoreSandboxNetwork(_ vm: VirtualMachine) throws -> String? {
+        let saved = URL(fileURLWithPath: try bundlePath(of: vm)).appendingPathComponent(Self.sandboxNetworkFile)
+        guard let data = try? Data(contentsOf: saved), let before = try? JSONDecoder().decode(NetworkSettings.self, from: data) else { return nil }
+        try setNetwork(vm, to: before)
+        try? FileManager.default.removeItem(at: saved)
+        return "Its network is back as it was (\(before.mode)\(before.isolated ? ", isolated" : "")\(before.clipboard ? ", clipboard on" : ", clipboard off"))."
+    }
+
+    func hasLockedNetwork(_ vm: VirtualMachine) -> Bool {
+        guard let bundle = try? bundlePath(of: vm) else { return false }
+        return FileManager.default.fileExists(atPath: (bundle as NSString).appendingPathComponent(Self.sandboxNetworkFile))
+    }
+
     /// After a cancelled call that had stopped a running VM: starts it again in the background
     /// once it has stopped (within 3 minutes), so cancelling doesn't leave it shut down.
     func startWhenStopped(_ vm: VirtualMachine) {
@@ -144,8 +207,27 @@ extension UTM {
             throw ScriptError("\(vm.name) isn't in a sandbox: it has no \"\(Sandbox.prefix)\" snapshot. start_sandbox starts one.")
         }
         if keep {
+            var notes: [String] = []
+            let now = try find(vm.id)
+            let locked = hasLockedNetwork(vm)
+            // UTM only deletes a disks-only snapshot of a stopped VM, and a locked-down network
+            // only changes while stopped: shut down cleanly (the changes are being kept), then
+            // start again.
+            let restart = now.status != "stopped" && (locked || !snapshot.includesRunningState)
+            if restart {
+                let down = try shutDown(now, method: .request, wait: 120)
+                guard down.stopped else {
+                    throw ScriptError("Keeping the sandbox needs \(vm.name) stopped for a moment (its snapshot holds only the disks\(locked ? ", and its network is locked down" : "")), but it didn't shut down within 120s (it's \(down.status)). Nothing was changed: stop it with stop_vm, then end_sandbox keep true again.")
+                }
+            }
             try delete(snapshot, of: vm)
-            return SandboxEnded(snapshot: snapshot, kept: true, status: try find(vm.id).status, notes: [])
+            if locked, let note = try restoreSandboxNetwork(vm) { notes.append(note) }
+            if restart {
+                try start(vm)
+                let ready = try waitFor(vm, until: .agent, timeout: agentTimeout)
+                notes.append("\(vm.name) was shut down and started again for that\(ready.reached ? "; its guest agent answered after \(ready.seconds)s" : "; wait_for_vm until agent before guest commands").")
+            }
+            return SandboxEnded(snapshot: snapshot, kept: true, status: try find(vm.id).status, notes: notes)
         }
         var notes: [String] = []
         let current = try find(vm.id)
@@ -160,6 +242,7 @@ extension UTM {
                 try restore(snapshot, of: vm)
                 try delete(snapshot, of: vm)
                 try? ejectFinishedSetup(vm)
+                if let note = try restoreSandboxNetwork(vm) { notes.append(note) }
                 try start(vm)
             } catch let cancelled as CallContext.Cancelled {
                 startWhenStopped(vm)
@@ -173,6 +256,7 @@ extension UTM {
         } else {
             try restore(snapshot, of: vm)
             try delete(snapshot, of: vm)
+            if current.status == "stopped", let note = try restoreSandboxNetwork(vm) { notes.append(note) }
             if snapshot.includesRunningState && current.status != "stopped" {
                 notes.append("It's back exactly where it was, running. Its clock is behind until Windows next syncs the time.")
             } else if current.status == "stopped" {

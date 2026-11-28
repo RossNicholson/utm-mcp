@@ -15,12 +15,31 @@ public struct Policy: Equatable, Sendable {
     /// The longest any one tool call may block, in seconds (for clients that give up after a
     /// minute). nil: as long as the tool needs.
     public var maxWait: Int?
+    /// When set, only these tools are offered (--allow-tools).
+    public var allowedTools: Set<String>?
+    /// Never offered (--deny-tools).
+    public var deniedTools: Set<String> = []
+    /// When set, only these VMs (names or UUIDs) can be seen or used, plus any this server makes
+    /// (--vm).
+    public var onlyVMs: [String] = []
+    /// Where the activity log goes; nil with logging off (--no-log).
+    public var logFile: String? = Policy.defaultLogFile
+
+    public static let defaultLogFile = NSHomeDirectory() + "/Library/Logs/utm-mcp/activity.jsonl"
 
     public init(protected: [String] = [], readOnly: Bool = false, hostDirs: [String] = [], maxWait: Int? = nil) {
         self.protected = protected
         self.readOnly = readOnly
         self.hostDirs = hostDirs
         self.maxWait = maxWait
+    }
+
+    /// Whether `vm` may be seen and used. `extra` holds the UUIDs of VMs this server made or that
+    /// matched an --vm name when first seen.
+    public func allowsVM(_ vm: VirtualMachine, extra: Set<String> = []) -> Bool {
+        onlyVMs.isEmpty || extra.contains(vm.id.uppercased()) || onlyVMs.contains { entry in
+            entry.caseInsensitiveCompare(vm.id) == .orderedSame || entry.caseInsensitiveCompare(vm.name) == .orderedSame
+        }
     }
 
     /// `seconds`, cut to --max-wait.
@@ -48,6 +67,7 @@ public struct Policy: Equatable, Sendable {
         utm-mcp: an MCP server (stdio) that drives UTM virtual machines.
 
         Usage: utm-mcp [--protect VM]... [--read-only] [--host-dir FOLDER]... [--max-wait SECONDS]
+                       [--vm VM]... [--allow-tools LIST] [--deny-tools LIST] [--log FILE | --no-log]
 
           --protect VM       Let this VM (name or UUID) be looked at but not changed. Repeatable.
                              A name is pinned to the VM's UUID the first time it's seen, so
@@ -60,6 +80,14 @@ public struct Policy: Equatable, Sendable {
                              50). Long jobs then say how to carry on (wait_for_vm, check_command).
                              Jobs that can't be split can take longer: big copies, full clones,
                              collect_diagnostics, and sandboxes that restart the VM.
+          --vm VM            Only this VM (name or UUID) can be seen or used, plus VMs this server
+                             makes. Repeatable. Without it, every VM in UTM.
+          --allow-tools LIST Offer only these tools (comma-separated names).
+          --deny-tools LIST  Never offer these tools, e.g. delete_vm,run_command.
+          --log FILE         Where the activity log goes (one JSON line per tool call: time,
+                             tool, VM, arguments with text and passwords left out, outcome).
+                             Default ~/Library/Logs/utm-mcp/activity.jsonl.
+          --no-log           Keep no activity log.
           --version          Print the version.
           --help             Print this.
 
@@ -70,8 +98,10 @@ public struct Policy: Equatable, Sendable {
         case missingValue(String)
         case unknown(String)
         case badValue(String, String)
+        case unknownTool(String)
         public var description: String {
             switch self {
+            case .unknownTool(let name): "there's no tool called \(name) (in --allow-tools or --deny-tools). It didn't start, so no limit was silently lost."
             case .badValue(let flag, let value): "\(flag) \(value) isn't a number of seconds from 5 to 3600."
             case .missingValue(let flag): "\(flag) needs a value after it."
             case .unknown(let flag): "unknown option \(flag). Run utm-mcp --help for the options. It didn't start, so no protection was silently lost."
@@ -98,21 +128,46 @@ public struct Policy: Equatable, Sendable {
             case "--protect": policy.protected.append(try value(argument))
             case "--host-dir": policy.hostDirs.append(standardise(try value(argument)))
             case "--max-wait": policy.maxWait = try seconds(try value(argument), argument)
+            case "--vm": policy.onlyVMs.append(try value(argument))
+            case "--allow-tools": policy.allowedTools = (policy.allowedTools ?? []).union(try toolList(try value(argument)))
+            case "--deny-tools": policy.deniedTools.formUnion(try toolList(try value(argument)))
+            case "--log": policy.logFile = standardise(try value(argument))
+            case "--no-log": policy.logFile = nil
             case "--help", "-h", "--version": break  // handled before parsing
             default:
-                guard let (flag, rest) = split(argument), ["--protect", "--host-dir", "--max-wait"].contains(flag) else {
+                guard let (flag, rest) = split(argument), ["--protect", "--host-dir", "--max-wait", "--vm", "--allow-tools", "--deny-tools", "--log"].contains(flag) else {
                     throw ParseError.unknown(argument)
                 }
                 guard !rest.isEmpty else { throw ParseError.missingValue(flag) }
                 switch flag {
                 case "--protect": policy.protected.append(rest)
                 case "--host-dir": policy.hostDirs.append(standardise(rest))
+                case "--vm": policy.onlyVMs.append(rest)
+                case "--allow-tools": policy.allowedTools = (policy.allowedTools ?? []).union(try toolList(rest))
+                case "--deny-tools": policy.deniedTools.formUnion(try toolList(rest))
+                case "--log": policy.logFile = standardise(rest)
                 default: policy.maxWait = try seconds(rest, flag)
                 }
             }
             index += 1
         }
         return policy
+    }
+
+    /// Every tool's name, so a mistyped one in --allow-tools or --deny-tools is caught.
+    public static let allTools: Set<String> = [
+        "list_vms", "get_vm", "start_vm", "stop_vm", "wait_for_vm", "screenshot", "find_text", "list_snapshots",
+        "create_snapshot", "restore_snapshot", "rename_snapshot", "overwrite_snapshot", "delete_snapshot",
+        "type_text", "press_keys", "click", "mouse", "find_elements", "click_element", "run_command", "check_command",
+        "read_guest_file", "write_guest_file", "copy_to_guest", "copy_from_guest", "collect_diagnostics", "install_app",
+        "start_sandbox", "end_sandbox", "share_folder", "unshare_folder", "launch_app", "create_vm", "clone_vm",
+        "configure_vm", "set_iso", "install_guest_tools", "delete_vm",
+    ]
+
+    private static func toolList(_ text: String) throws -> Set<String> {
+        let names = Set(text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+        if let bad = names.first(where: { !allTools.contains($0) }) { throw ParseError.unknownTool(bad) }
+        return names
     }
 
     private static func seconds(_ text: String, _ flag: String) throws -> Int {
@@ -147,7 +202,7 @@ public struct Policy: Equatable, Sendable {
 
     /// Whether the tool appears in the tool list at all.
     public func offers(_ tool: String) -> Bool {
-        !readOnly || Self.lookingTools.contains(tool)
+        (!readOnly || Self.lookingTools.contains(tool)) && (allowedTools?.contains(tool) ?? true) && !deniedTools.contains(tool)
     }
 
     /// `pinned` holds the UUIDs of VMs that matched a protected name when first seen.
@@ -161,6 +216,9 @@ public struct Policy: Equatable, Sendable {
     public func check(_ tool: String, on vm: VirtualMachine?, pinned: Set<String> = []) throws {
         if readOnly && !Self.lookingTools.contains(tool) {
             throw ScriptError("utm-mcp is running read-only (--read-only), so \(tool) isn't available. Only the tools that look (listed by tools/list) can be used.")
+        }
+        if !offers(tool) {
+            throw ScriptError("\(tool) is switched off where utm-mcp was started (--allow-tools or --deny-tools).")
         }
         if let vm, isProtected(vm, pinned: pinned), !Self.lookingTools.contains(tool), !Self.protectedAlsoAllows.contains(tool) {
             throw ScriptError("\(vm.name) is protected (utm-mcp was started with --protect), so \(tool) can't be used on it. It can be looked at (screenshots, text on screen, snapshots list, reading and copying out files), started, snapshotted and cloned, but gets no input and runs no scripts. To change it, the person running utm-mcp has to remove --protect from its command line.")

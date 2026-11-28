@@ -194,3 +194,17 @@ Set `UTM_MCP_CACHE` if the cloud image cache shouldn't go in `~/Library/Caches/u
   (`clonefile`): a 40 GB VM in under 2 seconds, taking no space until it changes. Same volume is
   checked with `statfs` (`f_fsid` and "apfs"); other drives get a full copy after a free-space
   check. A Windows clone keeps the original's computer name.
+
+## Network and sharing
+
+- `update configuration` with `network interfaces:{{index:0, …}}` changes the first card and keeps
+  its MAC address. Port forwards only take effect on the emulated network (QEMU's user network:
+  guest 10.0.2.x-style addresses, the Mac reaches it only through forwards).
+- Host mode with `isolate from host` gives the guest 192.168.128.x with itself as the gateway: no
+  internet and no route to the Mac (checked with an HTTP server on the Mac). The guest agent uses
+  a serial channel, so commands, files and screenshots keep working.
+- Clipboard sharing and UTM's directory share mode aren't in the AppleScript dictionary:
+  utm-mcp edits `Sharing` in config.plist, then `reload configuration`.
+- `start vm saving false` runs a VM without writing to its disks; changes are gone when it stops.
+- A lockdown sandbox saves the VM's settings in `utm-mcp-sandbox-network.json` in its bundle, and
+  end_sandbox (keep or roll back) restores them, restarting the VM if it has to.

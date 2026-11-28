@@ -50,6 +50,9 @@ Options go after the binary (`utm-mcp --help` lists them):
 | `--read-only` | Only the tools that look, for every VM. |
 | `--host-dir FOLDER` | Mac files are only read from and written to inside these folders. Repeatable. |
 | `--max-wait 50` | Calls return within about 50 s, for apps that give up on a tool after a minute (Claude Desktop, Cursor). Long jobs then say how to carry on; ones that can't be split (big copies, full clones, diagnostics, sandboxes that restart the VM) can take longer. |
+| `--vm "VM"` | Only that VM (name or UUID) can be seen or used, plus VMs this server makes. Repeatable. |
+| `--allow-tools LIST`, `--deny-tools LIST` | Offer only these tools, or never these, e.g. `--deny-tools delete_vm,run_command`. |
+| `--log FILE`, `--no-log` | Where the activity log goes: one JSON line per tool call, without passwords, file contents or typed text. Default `~/Library/Logs/utm-mcp/activity.jsonl`. |
 
 ## What you can ask
 
@@ -71,9 +74,9 @@ Ubuntu, Debian and Fedora VMs come from the official Arm64 cloud images, checked
 
 | Area | Tools |
 |---|---|
-| **VMs** | `list_vms`, `get_vm` (everything about one VM, including its IP addresses), `create_vm` (Windows 11 hands-off, Ubuntu, Debian, Fedora, any ISO), `clone_vm` (instant APFS clones), `configure_vm`, `set_iso`, `install_guest_tools`, `delete_vm` |
-| **Power** | `start_vm`, `stop_vm` (clean shutdown, force, kill or suspend), `wait_for_vm` (until started, stopped, the guest agent answers, or someone signs in) |
-| **Snapshots** | `list_snapshots`, `create_snapshot`, `restore_snapshot`, `rename_snapshot`, `overwrite_snapshot`, `delete_snapshot`, and `start_sandbox` / `end_sandbox` to try anything and roll it back, copying logs out first |
+| **VMs** | `list_vms`, `get_vm` (everything about one VM, including its IP addresses), `create_vm` (Windows 11 hands-off, Ubuntu, Debian, Fedora, any ISO), `clone_vm` (instant APFS clones), `configure_vm` (also network mode, isolation, port forwards, clipboard sharing, or `lockdown`), `set_iso`, `install_guest_tools`, `delete_vm` |
+| **Power** | `start_vm` (or `disposable`, saving nothing), `stop_vm` (clean shutdown, force, kill or suspend), `wait_for_vm` (until started, stopped, the guest agent answers, or someone signs in) |
+| **Snapshots** | `list_snapshots`, `create_snapshot`, `restore_snapshot`, `rename_snapshot`, `overwrite_snapshot`, `delete_snapshot`, and `start_sandbox` / `end_sandbox` to try anything and roll it back, copying logs out first (`lockdown` also cuts the VM off from the internet and your Mac) |
 | **Screen** | `screenshot` (scaled so its pixels are the ones clicks use), `find_text` (reads the screen offline with Apple's Vision, and can wait for words to appear or go), `click` (at a point or on words), `type_text` (in the guest's keyboard layout), `press_keys`, `mouse` (hover, drag, scroll) |
 | **Controls** | `find_elements` / `click_element`: find, click, press or fill Windows controls by name with UI Automation, including icons with no visible text |
 | **Inside the guest** | `run_command` (PowerShell, cmd or sh; as SYSTEM or as the signed-in user; any amount of output), `check_command`, `read_guest_file`, `write_guest_file`, `launch_app` (opens a program on the user's desktop) |
@@ -87,6 +90,8 @@ Commands and file tools need the guest agent: UTM's guest tools in Windows (`cre
 - **Private Mac files are never touched:** `~/.ssh`, keychains, credentials, `~/.config`, browser data, mail, messages and AI apps' settings are never read or written.
 - **Nothing that runs code is written:** no hidden files in your home folder (`.zshrc`, `.gitconfig`…), nothing in `~/Library`, apps, Homebrew or system folders, and no `.git/hooks`, `.git/config`, `.claude`, `.vscode`, `.mcp.json`, `.envrc` or CI workflows anywhere.
 - **Files from a guest** are checked where they finally land, so a guest's file names can't steer them, links in them are dropped, and they're quarantined like downloads.
+- **Untrusted software** can run in a `lockdown` sandbox: no internet, no way to reach your Mac, no clipboard or folder sharing, all put back afterwards.
+- **Everything done is logged** in `~/Library/Logs/utm-mcp/activity.jsonl`, readable only by you.
 - **Claude can't change the options:** they're set where the server starts, and a mistyped one stops it starting instead of running unprotected.
 
 These are guard rails, not a security boundary. Text on a VM's screen or in its files can try to talk an AI into things, so keep untrusted software in VMs you'd be happy to delete.
@@ -103,7 +108,7 @@ Why, and much more about how UTM behaves, is in [docs/NOTES.md](docs/NOTES.md).
 
 ## Privacy
 
-utm-mcp has no analytics or account and makes no network requests, except for downloading Ubuntu, Debian or Fedora cloud images and their checksums when you ask for those VMs. Screen text is read on your Mac. Whatever a tool returns (screenshots, command output, file contents) goes to your AI app and its model provider, so don't ask for anything you wouldn't paste into the chat. Passwords you give `create_vm` sit in plain text on its setup disk until setup finishes; the default is no password.
+utm-mcp has no analytics or account and makes no network requests, except for downloading Ubuntu, Debian or Fedora cloud images and their checksums when you ask for those VMs. Screen text is read on your Mac. The activity log stays on your Mac and leaves out passwords, file contents and typed text, but keeps commands and paths. Whatever a tool returns (screenshots, command output, file contents) goes to your AI app and its model provider, so don't ask for anything you wouldn't paste into the chat. Passwords you give `create_vm` sit in plain text on its setup disk until setup finishes; the default is no password.
 
 ## Build and test
 

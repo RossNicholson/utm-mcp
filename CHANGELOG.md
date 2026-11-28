@@ -2,6 +2,15 @@
 
 Every version so far is a pre-release, made and live-tested on real VMs on 27 and 28 November 2026.
 
+## 0.27.0
+
+- `configure_vm` changes a QEMU VM's network: mode (shared, host, emulated, bridged), isolation from the Mac, port forwards, clipboard and folder sharing, or `lockdown` for all of them at once. `get_vm` shows them.
+- `start_sandbox lockdown true` cuts the VM off for the sandbox (no internet, no Mac, no clipboard or folder sharing) and `end_sandbox` puts its network back.
+- `start_vm disposable true` runs a VM without saving anything.
+- An activity log, one JSON line per tool call, in `~/Library/Logs/utm-mcp/activity.jsonl` (`--log FILE`, `--no-log`). Passwords, file contents and typed text are left out.
+- `--allow-tools` and `--deny-tools` switch tools on or off; `--vm` limits the server to some VMs (plus ones it makes).
+- Fixed: `end_sandbox keep true` on a running VM whose sandbox holds only the disks (3D graphics, NVMe) failed; it now shuts the VM down cleanly, deletes the snapshot and starts it again.
+
 ## 0.26.0
 
 - Waits for text (`find_text` with `wait_seconds`) and clicks on text only accept exact matches: a close reading ("Text" for "Next", "Done" for "None") is never clicked unless picked with `match`.
