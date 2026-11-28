@@ -2,7 +2,7 @@
 
 Every version so far is a pre-release, made and live-tested on real VMs on 27 and 28 November 2026.
 
-## Unreleased
+## 1.2.0
 
 - `mouse`, `find_elements` and `click_element` work in macOS guests, through utm-mcp Helper: a small app utm-mcp installs in the guest and gives Accessibility permission itself (in System Settings, with the account's password), the first time they're used or during `create_vm os macos` and `install_guest_tools`. It ships with utm-mcp (in libexec with Homebrew).
 
