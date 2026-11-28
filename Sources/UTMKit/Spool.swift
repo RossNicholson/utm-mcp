@@ -189,6 +189,11 @@ extension UTM {
         return ("powershell.exe", encodedPowerShell(lines.joined(separator: "\n")))
     }
 
+    /// The shell to use when none is given: PowerShell in Windows, sh otherwise.
+    public func defaultShell(for vm: VirtualMachine) throws -> GuestShell {
+        try guestIsWindows(shell: .none, command: "probe", in: vm) ? .powershell : .sh
+    }
+
     /// Whether the command runs in a Windows guest. Only shell none needs to look.
     func guestIsWindows(shell: GuestShell, command: String, in vm: VirtualMachine) throws -> Bool {
         switch shell {

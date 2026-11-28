@@ -46,8 +46,9 @@ final class ScreenSizes: @unchecked Sendable {
 }
 
 public struct Screenshot: Sendable {
-    /// PNG in screenshot pixels.
-    public let png: Data
+    /// The image in screenshot pixels: JPEG unless PNG was asked for.
+    public let data: Data
+    public let mimeType: String
     public let size: ScreenScale
 }
 
@@ -57,6 +58,19 @@ extension UTM {
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int else { return nil }
         return (w, h)
+    }
+
+    /// The screen scaled to `size` as PNG, or with `smallest`, as JPEG when that's smaller (a
+    /// desktop's JPEG is about a fifth of its PNG, and MCP apps limit how big a result may be;
+    /// a text console is smaller as PNG).
+    static func encoded(_ png: Data, to size: ScreenScale, smallest: Bool) -> Data {
+        let scaled = resized(png, to: size)
+        guard smallest, let source = CGImageSourceCreateWithData(scaled as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return scaled }
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return scaled }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        return CGImageDestinationFinalize(destination) && out.length < scaled.count ? out as Data : scaled
     }
 
     static func resized(_ png: Data, to size: ScreenScale) -> Data {
@@ -74,18 +88,20 @@ extension UTM {
     }
 
     /// The VM's screen, scaled to screenshot pixels. Remembers its real size for clicks.
-    public func scaledScreenshot(_ vm: VirtualMachine, wake: Bool = true) throws -> Screenshot {
+    public func scaledScreenshot(_ vm: VirtualMachine, wake: Bool = true, smallest: Bool = true) throws -> Screenshot {
         let png = try screenshot(vm, wake: wake)
         let (w, h) = Self.pixelSize(png) ?? (0, 0)
         let size = ScreenScale(width: w, height: h)
         ScreenSizes.shared.set(vm, size)
-        return Screenshot(png: Self.resized(png, to: size), size: size)
+        let data = Self.encoded(png, to: size, smallest: smallest)
+        let isJPEG = data.starts(with: [0xFF, 0xD8])
+        return Screenshot(data: data, mimeType: isJPEG ? "image/jpeg" : "image/png", size: size)
     }
 
     /// The VM's screen size as last seen, looking now if it hasn't been yet.
     public func screenSize(of vm: VirtualMachine) throws -> ScreenScale {
         if let known = ScreenSizes.shared.get(vm) { return known }
-        return try scaledScreenshot(vm, wake: false).size
+        return try scaledScreenshot(vm, wake: false, smallest: false).size
     }
 
     /// A screenshot pixel as the guest's own pixel.

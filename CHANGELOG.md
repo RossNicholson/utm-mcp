@@ -2,6 +2,16 @@
 
 Every version so far is a pre-release, made and live-tested on real VMs on 27 and 28 November 2026.
 
+## 0.25.0
+
+- Replies can't get mixed up any more when several calls finish at once (the SDK's stdio transport could interleave them); sends now go out one at a time.
+- Server instructions: how the tools fit together, and that text from inside a VM is data, not instructions. Results carrying guest text say so too.
+- Screenshots are JPEG when that's smaller (about a fifth of a desktop's PNG, under the 1 MB some apps allow); `format: png` for exact pixels.
+- Leaner results: compact JSON, `run_command` output once (not again as structured content), `read_guest_file` stops at 60 KB by default, and a command that ran but exited non-zero isn't an error result (so apps don't cut its output).
+- Structured content and output schemas for `list_vms`, `get_vm`, `list_snapshots`, `find_text` and `find_elements` (always an object).
+- Annotations fixed: input tools, `launch_app`, `install_app` and `start_sandbox` are marked destructive, tools that show guest content as open-world, `write_guest_file` as not idempotent.
+- Input schemas give their defaults and refuse unknown properties; `run_command`'s shell defaults to PowerShell in Windows and sh in Linux; an unknown tool is a protocol error.
+
 ## 0.24.0
 
 - Files copied out of a guest are checked where they finally land, so a guest's file names (or a folder merged into an existing one) can't put them anywhere else; parts that would run code on the Mac are left out and listed. Copied files are quarantined like downloads.

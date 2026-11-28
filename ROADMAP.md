@@ -61,7 +61,7 @@ J. ✅ 0.24.0 **Security** — copies out re-check the final Mac path (guest nam
    (wider blocklist: Homebrew, git config, MCP client configs, Hammerspoon); share_folder keeps to
    --host-dir; protected and read-only VMs get no scripts or keys; guest text marked untrusted;
    README says these are guard rails.
-K. **Protocol** — replies can't interleave on stdout; find_elements' structured content is an
+K. ✅ 0.25.0 **Protocol** — replies can't interleave on stdout; find_elements' structured content is an
    object; server instructions; JPEG screenshots; leaner output (no duplicate text, isError only
    when it couldn't run, compact JSON); correct annotations; unknown tools are protocol errors;
    output schemas.

@@ -57,3 +57,12 @@ import Testing
     #expect(UTM.canType("Hello, world! @#", layout: .gb))
     #expect(!UTM.canType("café", layout: .us))
 }
+
+@Test func screenshotsUseTheSmallerFormat() throws {
+    let url = Bundle.module.url(forResource: "winver", withExtension: "png", subdirectory: "Fixtures")!
+    let png = try Data(contentsOf: url)
+    let size = ScreenScale(width: 1024, height: 768)
+    let smallest = UTM.encoded(png, to: size, smallest: true)
+    #expect(smallest.count <= png.count)
+    #expect(UTM.encoded(png, to: size, smallest: false) == png)  // png: untouched at full size
+}

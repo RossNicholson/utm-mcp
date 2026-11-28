@@ -48,6 +48,16 @@ scripts/mcp-call.py .build/debug/utm-mcp '[["list_vms", {}], ["get_vm", {"vm": "
 Each run starts a new server, so its first `find_text` pays Vision's cold start (see below).
 Set `UTM_MCP_CACHE` if the cloud image cache shouldn't go in `~/Library/Caches/utm-mcp`.
 
+## MCP
+
+- The SDK's `StdioTransport.send` awaits (sleeps) when the pipe is full, and the actor lets another
+  send start meanwhile, so two big replies could be written into each other. `SerialTransport` in
+  `main.swift` chains sends so each waits for the one before.
+- Screenshots go out as JPEG (quality 0.8) when that's smaller than the PNG: a 1238×929 desktop is
+  about 150 KB against 680 KB. Claude Desktop is reported to refuse results over 1 MB.
+- Input schemas get a JSON Schema `default` from "Defaults to X." in a property's description
+  (`schema()`), so keep that wording when the default is one fixed value.
+
 ## UTM's AppleScript
 
 - `duplicate` makes the copy but returns nothing: find the copy by name.
