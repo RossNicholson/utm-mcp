@@ -140,6 +140,12 @@ extension UTM {
             end tell
             """)
         var vm = try find(id)
+        // UTM copies the image into its own cache on the internal drive (24 GB) and leaves it:
+        // the copy utm-mcp keeps is the one used next time, so UTM's goes once it's installed.
+        defer {
+            let cached = (NSHomeDirectory() as NSString).appendingPathComponent("Library/Containers/com.utmapp.UTM/Data/Library/Caches/" + (ipsw as NSString).lastPathComponent)
+            if cached != ipsw { try? FileManager.default.removeItem(atPath: cached) }
+        }
         do {
             try installMacOS(vm, timeout: timeout, progress: progress)
             if let folder { vm = try move(vm, toFolder: folder) }
