@@ -65,7 +65,7 @@ K. ✅ 0.25.0 **Protocol** — replies can't interleave on stdout; find_elements
    object; server instructions; JPEG screenshots; leaner output (no duplicate text, isError only
    when it couldn't run, compact JSON); correct annotations; unknown tools are protocol errors;
    output schemas.
-L. **Bugs** — exact matches only in waits and clicks; tabs and new lines in names; --max-wait
+L. ✅ 0.26.0 **Bugs** — exact matches only in waits and clicks; tabs and new lines in names; --max-wait
    everywhere; cancelled sandboxes restart the VM; spool reads that fail keep the output; start_vm
    ejects only our ISOs; as_user tidy-up spares launch_app; keyboard variants; Linux appends 644;
    failed clones tidied; friendlier AppleScript errors; UTM version check.

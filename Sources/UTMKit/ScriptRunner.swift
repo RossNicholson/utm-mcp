@@ -69,6 +69,16 @@ enum UTMErrors {
         if raw.contains("-600") || raw.contains("isn’t running") {
             return "UTM isn't running and couldn't be started. (\(raw))"
         }
-        return raw.isEmpty ? "AppleScript failed with no message." : raw
+        if raw.isEmpty { return "AppleScript failed with no message." }
+        // "145:184: execution error: UTM got an error: failed to open file … (-2700)" reads as
+        // "UTM: failed to open file …".
+        var text = raw.replacingOccurrences(of: #"^\d+:\d+: execution error: "#, with: "", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"\s*\(-\d+\)$"#, with: "", options: .regularExpression)
+        if text.hasPrefix("UTM got an error: ") { text = "UTM: " + text.dropFirst("UTM got an error: ".count) }
+        if raw.contains("-1728") && raw.contains("virtual machine") {
+            return "UTM no longer has that VM (it may have been deleted, or UTM was restarted): list_vms shows what's there. (\(text))"
+        }
+        if raw.contains("-1712") { return "UTM took too long to answer (AppleScript timed out). (\(text))" }
+        return text
     }
 }

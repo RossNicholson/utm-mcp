@@ -251,7 +251,8 @@ extension UTM {
             // Keep the display awake, but don't tap a key on every look.
             let wake = allowWake && Date().timeIntervalSince(lastWake) > 60
             if wake { lastWake = Date() }
-            let matches = try findText(query, on: vm, wake: wake)
+            // Only exact matches count: a close one ("Text" for "Next") isn't the text arriving.
+            let matches = try findText(query, on: vm, wake: wake).filter { $0.approximate != true }
             if gone ? matches.isEmpty : !matches.isEmpty {
                 return (matches, Int(Date().timeIntervalSince(start).rounded()))
             }

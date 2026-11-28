@@ -58,6 +58,8 @@ public struct Policy: Equatable, Sendable {
           --max-wait SECONDS Return from any tool call within about this long (5-3600), for apps
                              that give up on a tool after a minute (Claude Desktop, Cursor: use
                              50). Long jobs then say how to carry on (wait_for_vm, check_command).
+                             Jobs that can't be split can take longer: big copies, full clones,
+                             collect_diagnostics, and sandboxes that restart the VM.
           --version          Print the version.
           --help             Print this.
 

@@ -3,7 +3,7 @@ import Logging
 import MCP
 import UTMKit
 
-let version = "0.25.0"
+let version = "0.26.0"
 let utm = UTM()
 
 if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {
@@ -481,7 +481,7 @@ let tools: [Tool] = [
             "vm": vmArgument(),
             "name": .object(["type": "string", "description": "New name."]),
             "memory_mb": .object(["type": "integer", "minimum": 512, "description": "RAM in MiB."]),
-            "cpu_cores": .object(["type": "integer", "minimum": 0, "maximum": 64, "description": "CPU cores (0 = UTM's default for this Mac)."]),
+            "cpu_cores": .object(["type": "integer", "minimum": 1, "maximum": 64, "description": "CPU cores."]),
             "notes": .object(["type": "string", "description": "Notes shown in UTM."]),
             "disk_gb": .object(["type": "integer", "minimum": 1, "description": "New, larger size of the main disk in GiB."]),
         ], required: ["vm"]),
@@ -706,6 +706,11 @@ func pickText(_ wanted: String, match: Int?, on vm: VirtualMachine) throws -> Te
         }
         return found[match - 1]
     }
+    // A close reading ("Done" for "None") is never clicked unless picked with match.
+    if found.allSatisfy({ $0.approximate == true }) {
+        let list = found.enumerated().map { "\($0.offset + 1): \"\($0.element.text)\" in \"\($0.element.line)\" at (\($0.element.centerX), \($0.element.centerY))" }
+        throw ScriptError("\"\(wanted)\" isn't on \(vm.name)'s screen exactly. Text recognition read these, which are close; if one is what you meant (a letter misread), say so with match:\n" + list.joined(separator: "\n"))
+    }
     if found.count == 1 { return found[0] }
     let whole = found.filter { $0.isWholeLine(wanted) }
     if whole.count == 1 { return whole[0] }
@@ -793,6 +798,7 @@ func requireVM(_ arguments: [String: Value]?) throws -> VirtualMachine {
 }
 
 func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
+    try utm.checkVersion()
     let target = try params.arguments?["vm"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }.map { try utm.find($0) }
     protection.pin(seeing: target)
     try policy.check(params.name, on: target, pinned: protection.ids)
@@ -800,7 +806,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
     case "install_app":
         let vm = try requireVM(params.arguments)
         let installer = try requireString(params.arguments, "installer")
-        let isGuestPath = installer.range(of: #"^([A-Za-z]:\\|\\\\)"#, options: .regularExpression) != nil
+        let isGuestPath = installer.range(of: #"^([A-Za-z]:[\\/]|\\\\)"#, options: .regularExpression) != nil
         let rawKind = params.arguments?["kind"]?.stringValue ?? InstallerKind.auto.rawValue
         guard let kind = InstallerKind(rawValue: rawKind), kind != .exe else {
             throw ScriptError("Unknown kind \"\(rawKind)\". Use auto, msi, msix, inno, nsis or burn (or leave it out and give arguments for other .exe installers).")
@@ -938,12 +944,17 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         }
         if vm.status == "stopped" { return text("\(vm.name) is already stopped.") }
         let wait = policy.capped(Double(clampedInt(params.arguments, "wait_seconds", 0...600, default: 90)))
+        if vm.status == "paused" {
+            // A paused VM can't take a power-button request (UTM refuses it): resume it first.
+            if method == .request { try utm.start(vm); try CallContext.pause(2) }
+        }
+        let stopStarted = Date()
         let outcome = try utm.shutDown(vm, method: method, wait: wait)
         if wait == 0 { return text("Asked \(vm.name) to stop (\(method.rawValue)). Check with list_vms.") }
         let now = outcome, how = outcome.how
         return text(now.status == "stopped"
             ? "Stopped \(vm.name) (\(method.rawValue)\(how.isEmpty ? "" : "; " + how.joined(separator: "; ")))."
-            : "Asked \(vm.name) to stop (\(method.rawValue)), but after \(Int(wait))s it's \(now.status). The guest may still be shutting down (wait_for_vm until stopped) or may be ignoring the request (send stop_vm again; it also asks through the guest agent when that answers); screenshot shows which. If it shows Windows installing updates, wait for it to finish; otherwise method force stops it (unsaved work in the guest is lost).")
+            : "Asked \(vm.name) to stop (\(method.rawValue)), but after \(Int(Date().timeIntervalSince(stopStarted).rounded()))s it's \(now.status). The guest may still be shutting down (wait_for_vm until stopped) or may be ignoring the request (send stop_vm again; it also asks through the guest agent when that answers); screenshot shows which. If it shows Windows installing updates, wait for it to finish; otherwise method force stops it (unsaved work in the guest is lost).")
 
     case "screenshot":
         let vm = try requireVM(params.arguments)
@@ -1261,13 +1272,17 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         case .agent: "'s guest agent answers"
         case .signedIn: " has someone signed in"
         }
+        let subject: String = switch target {
+        case .started, .stopped, .paused: "\(vm.name) "
+        default: vm.name
+        }
         if result.reached {
             let extra: String = switch target {
             case .agent: result.detail.map { " IP addresses: \($0)." } ?? ""
             case .signedIn: result.detail.map { " Signed in: \($0)." } ?? ""
             default: ""
             }
-            return text("\(vm.name)\(what) (after \(result.seconds)s).\(extra)")
+            return text("\(subject)\(what) (after \(result.seconds)s).\(extra)")
         }
         return text("Gave up after \(result.seconds)s: \(vm.name) is \(result.status), and not yet what was asked (\(target.rawValue)).\(result.detail.map { " \($0)" } ?? "") Wait again, or take a screenshot to see what it's doing.", isError: true)
 

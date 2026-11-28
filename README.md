@@ -49,7 +49,7 @@ Options go after the binary (`utm-mcp --help` lists them):
 | `--protect "VM"` | That VM (name or UUID) can be looked at, started, snapshotted and cloned, but gets no input, commands or changes. Repeatable. |
 | `--read-only` | Only the tools that look, for every VM. |
 | `--host-dir FOLDER` | Mac files are only read from and written to inside these folders. Repeatable. |
-| `--max-wait 50` | Every call returns within about 50 s, for apps that give up on a tool after a minute (Claude Desktop, Cursor). Long jobs then say how to carry on. |
+| `--max-wait 50` | Calls return within about 50 s, for apps that give up on a tool after a minute (Claude Desktop, Cursor). Long jobs then say how to carry on; ones that can't be split (big copies, full clones, diagnostics, sandboxes that restart the VM) can take longer. |
 
 ## What you can ask
 

@@ -105,7 +105,7 @@ extension UTM {
         }
         if spec.os == .windows11 {
             if let setup = spec.windowsSetup, spec.iso != nil {
-                _ = try attachWindowsSetup(setup, to: vm)
+                _ = try attachWindowsSetup(setup, to: vm, installer: spec.iso)
             } else {
                 try installGuestTools(vm)
             }
@@ -126,7 +126,7 @@ extension UTM {
     }
 
     /// Moves a VM's bundle into `folder` and re-registers it there, as UTM's own Move does.
-    /// Removable media (ISOs) and port forwards are kept in UTM's registry and need setting again.
+    /// Removable media (ISOs) are kept in UTM's registry, not the bundle, and need inserting again.
     public func move(_ vm: VirtualMachine, toFolder folder: String) throws -> VirtualMachine {
         guard vm.status == "stopped" else {
             throw ScriptError("\(vm.name) has to be stopped to move it.")
@@ -268,9 +268,7 @@ extension UTM {
 
     }
 
-    /// Copies a VM with a new name (new UUID and MAC address). With a folder, the copy is made there
-    /// directly, so a big VM is never copied through UTM's own storage first.
-    /// Copies a stopped VM under a new name. By default the copy goes next to the original, so on
+    /// Copies a stopped VM under a new name (new UUID and MAC address). By default the copy goes next to the original, so on
     /// APFS it's an instant clone that shares unchanged data with it (see CloneResult).
     public func clone(_ vm: VirtualMachine, as name: String, toFolder folder: String? = nil) throws -> CloneResult {
         guard vm.status == "stopped" else { throw ScriptError("\(vm.name) has to be stopped to clone it.") }
@@ -288,13 +286,20 @@ extension UTM {
         }
         let started = Date()
         let bundle = (folder as NSString).appendingPathComponent(name + ".utm")
-        _ = try runner.run(tell(vm, """
-            with timeout of 3600 seconds
-                    export vm to POSIX file \(appleScriptLiteral(bundle))
-                end timeout
-            """))
-        let newID = try Self.makeIndependentCopy(atBundle: bundle, name: name)
-        try register(bundle: bundle)
+        let newID: String
+        do {
+            _ = try runner.run(tell(vm, """
+                with timeout of 3600 seconds
+                        export vm to POSIX file \(appleScriptLiteral(bundle))
+                    end timeout
+                """))
+            newID = try Self.makeIndependentCopy(atBundle: bundle, name: name)
+            try register(bundle: bundle)
+        } catch {
+            // Not in UTM yet, and checkFolder made sure nothing was there before: take it away.
+            try? FileManager.default.removeItem(atPath: bundle)
+            throw error
+        }
         let copy = try waitForVM(id: newID, at: bundle)
         return CloneResult(vm: copy, path: bundle, seconds: Int(Date().timeIntervalSince(started).rounded()),
                            copyOnWrite: copyOnWrite, size: size)

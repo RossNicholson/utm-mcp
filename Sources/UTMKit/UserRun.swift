@@ -78,7 +78,8 @@ extension UTM {
             # Tidy up after earlier runs that were still going when their call returned: their task
             # once the command has finished (its code file is there), and finished folders after a day.
             $temp = Split-Path $dir
-            foreach ($old in @(Get-ScheduledTask -TaskName 'utm-mcp-*' -ErrorAction SilentlyContinue)) {
+            # (launch_app's tasks are its own, named utm-mcp-launch-, and tidy themselves.)
+            foreach ($old in @(Get-ScheduledTask -TaskName 'utm-mcp-*' -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -notlike 'utm-mcp-launch-*' })) {
                 $oldDir = Join-Path $temp $old.TaskName
                 if ((Test-Path -LiteralPath (Join-Path $oldDir 'code')) -or -not (Test-Path -LiteralPath $oldDir)) {
                     Unregister-ScheduledTask -TaskName $old.TaskName -Confirm:$false -ErrorAction SilentlyContinue

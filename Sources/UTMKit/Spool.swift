@@ -47,6 +47,18 @@ final class SpoolRegistry: @unchecked Sendable {
 
     init(file: URL) { self.file = file }
 
+    /// Several utm-mcp processes (one per AI app session) share the file, so changes are made
+    /// under a file lock as well as the in-process one.
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.withLock {
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let fd = open(file.path + ".lock", O_CREAT | O_RDWR, 0o600)
+            if fd >= 0 { flock(fd, LOCK_EX) }
+            defer { if fd >= 0 { flock(fd, LOCK_UN); close(fd) } }
+            return body()
+        }
+    }
+
     struct Entry: Codable { let spool: GuestSpool; let created: Date; var purpose: String? }
 
     private func load() -> [String: Entry] {
@@ -66,7 +78,7 @@ final class SpoolRegistry: @unchecked Sendable {
     static let keepFor: TimeInterval = 7 * 86_400
 
     func set(_ spool: GuestSpool, vm: VirtualMachine, pid: Int, now: Date = Date()) {
-        lock.withLock {
+        locked {
             var entries = load().filter { now.timeIntervalSince($0.value.created) < Self.keepFor }
             entries["\(vm.id)#\(pid)"] = Entry(spool: spool, created: now)
             save(entries)
@@ -74,7 +86,7 @@ final class SpoolRegistry: @unchecked Sendable {
     }
 
     func take(vm: VirtualMachine, pid: Int) -> GuestSpool? {
-        lock.withLock {
+        locked {
             var entries = load()
             let entry = entries.removeValue(forKey: "\(vm.id)#\(pid)")
             if entry != nil { save(entries) }
@@ -84,7 +96,7 @@ final class SpoolRegistry: @unchecked Sendable {
 
     /// Marks a running command as one whose output needs reading a particular way (an install).
     func tag(vm: VirtualMachine, pid: Int, purpose: String) {
-        lock.withLock {
+        locked {
             var entries = load()
             entries["\(vm.id)#\(pid)"]?.purpose = purpose
             save(entries)
@@ -92,12 +104,12 @@ final class SpoolRegistry: @unchecked Sendable {
     }
 
     func purpose(vm: VirtualMachine, pid: Int) -> String? {
-        lock.withLock { load()["\(vm.id)#\(pid)"]?.purpose }
+        locked { load()["\(vm.id)#\(pid)"]?.purpose }
     }
 
     /// Forgets a VM's commands when it starts: they ended with it, and its pids start again.
     func forget(vm: VirtualMachine) {
-        lock.withLock {
+        locked {
             var entries = load()
             let before = entries.count
             entries = entries.filter { !$0.key.hasPrefix(vm.id + "#") }
@@ -223,7 +235,18 @@ extension UTM {
         var notes: [String] = []
         var keep = false
         func read(_ path: String, _ name: String) -> String {
-            guard let data = try? readGuestFile(path, maxBytes: Self.outputLimit, in: vm), !data.isEmpty else { return "" }
+            let data: Data
+            do {
+                data = try readGuestFile(path, maxBytes: Self.outputLimit, in: vm)
+            } catch let error as ScriptError where ["no such file", "cannot find", "not found", "does not exist"].contains(where: error.message.lowercased().contains) {
+                return ""  // nothing was written to it
+            } catch {
+                // Never lose output: the files stay, and the result says where.
+                keep = true
+                notes.append("Couldn't read \(name) back (\((error as? ScriptError)?.message ?? "\(error)")). It's kept in \(path) in the guest: read_guest_file or copy_from_guest it.")
+                return ""
+            }
+            guard !data.isEmpty else { return "" }
             if data.count > Self.outputLimit {
                 keep = true
                 notes.append("\(name) is longer than \(Self.outputLimit / 1000) KB: the start is shown. All of it is in \(path) in the guest (copy_from_guest it to read the rest).")

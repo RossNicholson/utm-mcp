@@ -189,11 +189,11 @@ final class GuestLayouts: @unchecked Sendable {
     private let lock = NSLock()
     private var layouts: [String: (id: String?, when: Date)] = [:]
     func set(_ vm: VirtualMachine, _ id: String?) { lock.withLock { layouts[vm.id] = (id, Date()) } }
-    /// .some(nil): looked recently and found none (asked again after 5 minutes).
+    /// .some(nil): looked recently and found none. Asked again after 5 minutes either way, as the
+    /// user can change layouts.
     func get(_ vm: VirtualMachine) -> String?? {
         lock.withLock {
-            guard let known = layouts[vm.id] else { return .none }
-            if known.id == nil && Date().timeIntervalSince(known.when) > 300 { return .none }
+            guard let known = layouts[vm.id], Date().timeIntervalSince(known.when) <= 300 else { return .none }
             return .some(known.id)
         }
     }
@@ -208,7 +208,11 @@ extension UTM {
         guard let result = try? run("""
             $p = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | Select-Object -First 1
             if ($p) { $sid = (Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid).Sid
-                (Get-ItemProperty -LiteralPath "Registry::HKEY_USERS\\$sid\\Keyboard Layout\\Preload" -ErrorAction SilentlyContinue).'1' }
+                $k = "Registry::HKEY_USERS\\$sid\\Keyboard Layout"
+                $id = (Get-ItemProperty -LiteralPath "$k\\Preload" -ErrorAction SilentlyContinue).'1'
+                # A UK keyboard with US English, Dvorak and the like are substitutes for the language's own layout.
+                $sub = if ($id) { (Get-ItemProperty -LiteralPath "$k\\Substitutes" -ErrorAction SilentlyContinue).$id }
+                if ($sub) { $sub } else { $id } }
             """, shell: .powershell, timeout: 30, in: vm), result.exitCode == 0 else {
             GuestLayouts.shared.set(vm, nil)
             return nil
@@ -222,11 +226,12 @@ extension UTM {
         return id
     }
 
-    /// The scan-code layout for a Windows layout id, if it's one utm-mcp can type with.
+    /// The scan-code layout for a Windows keyboard layout id, if it's one utm-mcp can type with.
+    /// Only the plain layouts: 00010409 (Dvorak), 00020409 (US International) and the like aren't.
     public static func layout(forWindowsID id: String) -> KeyboardLayout? {
-        switch id.uppercased().suffix(4) {
-        case "0409": return .us
-        case "0809": return .gb
+        switch id.uppercased() {
+        case "00000409": return .us
+        case "00000809": return .gb
         default: return nil
         }
     }

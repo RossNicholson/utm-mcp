@@ -133,9 +133,10 @@ public struct InstallReport: Codable, Equatable, Sendable {
 }
 
 extension UTM {
-    /// Where installers copied from the Mac go in the guest.
-    static func guestInstallerPath(for hostPath: String) -> String {
-        "C:\\Windows\\Temp\\" + (hostPath as NSString).lastPathComponent
+    /// Where installers copied from the Mac go in the guest: a name of their own, so two installs
+    /// at once (or a file already there) never collide.
+    static func guestInstallerPath(for hostPath: String, id: String = String(UUID().uuidString.prefix(8))) -> String {
+        "C:\\Windows\\Temp\\utm-mcp-\(id)-" + (hostPath as NSString).lastPathComponent
     }
 
     /// The PowerShell that installs `path` in the guest and prints an InstallReport as JSON.
@@ -269,7 +270,14 @@ extension UTM {
             throw ScriptError("Say which installer: a path on the Mac, or one in the guest (C:\\…).")
         }
         let script = Self.installScript(path: path, kind: kind, arguments: arguments, timeout: timeout, deleteAfter: hostPath != nil)
-        let result = try run(script, shell: .powershell, timeout: min(wait ?? .infinity, TimeInterval(timeout + 180)), in: vm)
+        let result: GuestCommandResult
+        do {
+            result = try run(script, shell: .powershell, timeout: min(wait ?? .infinity, TimeInterval(timeout + 180)), in: vm)
+        } catch {
+            // The script never ran (or its call was cancelled before it began): don't leave the copy.
+            if hostPath != nil { removeGuestFiles([path], windows: true, in: vm) }
+            throw error
+        }
         guard result.exited else {
             SpoolRegistry.shared.tag(vm: vm, pid: result.pid, purpose: "install")
             return .running(pid: result.pid)

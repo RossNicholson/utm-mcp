@@ -2,6 +2,18 @@
 
 Every version so far is a pre-release, made and live-tested on real VMs on 27 and 28 November 2026.
 
+## 0.26.0
+
+- Waits for text (`find_text` with `wait_seconds`) and clicks on text only accept exact matches: a close reading ("Text" for "Next", "Done" for "None") is never clicked unless picked with `match`.
+- VM and snapshot lists can't be split by tabs or new lines in names.
+- Keyboard layouts: Dvorak, US International and a UK keyboard on US Windows (substitute layouts) are recognised, and the layout is looked up again after 5 minutes.
+- Appending to a new Linux file gives it to the folder's owner with 644, as writing does.
+- Command output that can't be read back is kept in the guest and the result says where; a cancelled command's files are deleted.
+- A cancelled sandbox start or end starts the VM again; `stop_vm` resumes a paused VM before asking it to shut down and waits the whole time for one already stopping; `wait_for_vm` no longer overruns its wait.
+- `start_vm` after a hands-off install takes out only the installer and setup ISOs; `launch_app` and `as_user` no longer tidy away each other's tasks; failed clones are removed; installers copied in get names of their own and are deleted if the install can't start; `C:/` paths count as guest paths.
+- Several utm-mcp processes can share the running-commands record safely.
+- AppleScript errors read plainly, and utm-mcp checks UTM is 5.0.9 or later.
+
 ## 0.25.0
 
 - Replies can't get mixed up any more when several calls finish at once (the SDK's stdio transport could interleave them); sends now go out one at a time.

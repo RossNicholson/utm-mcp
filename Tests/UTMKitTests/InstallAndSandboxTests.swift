@@ -44,7 +44,7 @@ import Testing
 }
 
 @Test func installersFromTheMacGoToTheGuestsTemp() {
-    #expect(UTM.guestInstallerPath(for: "/Users/ross/Downloads/My App Setup.exe") == "C:\\Windows\\Temp\\My App Setup.exe")
+    #expect(UTM.guestInstallerPath(for: "/Users/ross/Downloads/My App Setup.exe", id: "ab12cd34") == "C:\\Windows\\Temp\\utm-mcp-ab12cd34-My App Setup.exe")
 }
 
 @Test func installScriptIsValidPowerShellSyntax() throws {

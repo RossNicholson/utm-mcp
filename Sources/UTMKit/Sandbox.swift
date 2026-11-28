@@ -16,7 +16,10 @@ extension UTM {
         if wait == 0 { return ShutDownOutcome(status: try find(vm.id).status, how: []) }
         var now = try self.wait(for: vm, status: "stopped", timeout: method == .request ? min(wait, 15) : wait)
         var how: [String] = []
-        if method == .request && now.status == "started" && wait > 15 {
+        if method == .request && now.status != "started" && now.status != "stopped" && wait > 15 {
+            // Already on its way down: wait for the rest of the time.
+            now = try self.wait(for: vm, status: "stopped", timeout: wait - 15)
+        } else if method == .request && now.status == "started" && wait > 15 {
             // An idle guest often takes the first ACPI power button press as "wake the display"
             // (Windows does, seen live), so ask once more.
             try stop(vm, method: .request)
@@ -89,6 +92,10 @@ extension UTM {
             let snapshot = try createSnapshot(of: vm, named: name)
             return SandboxStarted(snapshot: snapshot, restarted: false, notes: [])
         } catch let error as ScriptError where Self.needsStoppedSnapshot(error) && vm.status == "started" {
+            // Cancelled part way: it was running, so it's started again once it has stopped.
+            var shutDownAsked = false
+            do {
+            shutDownAsked = true
             let down = try shutDown(vm, method: .request, wait: 120)
             guard down.stopped else {
                 throw ScriptError("\(vm.name) uses GPU acceleration, so it has to be stopped for the sandbox snapshot, but it didn't shut down within 120s (it's \(down.status)). Stop it with stop_vm, then start_sandbox again.")
@@ -109,6 +116,25 @@ extension UTM {
                 ? "Its guest agent answered after \(ready.seconds)s."
                 : "Its guest agent hadn't answered after \(ready.seconds)s; wait_for_vm until agent before guest commands.")
             return SandboxStarted(snapshot: snapshot, restarted: true, notes: notes)
+            } catch let cancelled as CallContext.Cancelled {
+                if shutDownAsked { startWhenStopped(vm) }
+                throw cancelled
+            }
+        }
+    }
+
+    /// After a cancelled call that had stopped a running VM: starts it again in the background
+    /// once it has stopped (within 3 minutes), so cancelling doesn't leave it shut down.
+    func startWhenStopped(_ vm: VirtualMachine) {
+        let utm = self
+        Thread.detachNewThread {
+            let deadline = Date().addingTimeInterval(180)
+            while Date() < deadline {
+                guard let now = try? utm.find(vm.id) else { return }
+                if now.status == "started" { return }
+                if now.status == "stopped" { try? utm.start(now); return }
+                Thread.sleep(forTimeInterval: 2)
+            }
         }
     }
 
@@ -126,14 +152,19 @@ extension UTM {
         if !snapshot.includesRunningState && current.status != "stopped" {
             // Disks only, so the running machine has to go first. Its changes are being thrown
             // away anyway, so there's nothing to save: stop it straight away.
-            let down = try shutDown(current, method: .force, wait: 60)
-            guard down.stopped else {
-                throw ScriptError("\(vm.name) didn't stop (it's \(down.status)), so it couldn't be rolled back. The sandbox snapshot is still there; try end_sandbox again.")
+            do {
+                let down = try shutDown(current, method: .force, wait: 60)
+                guard down.stopped else {
+                    throw ScriptError("\(vm.name) didn't stop (it's \(down.status)), so it couldn't be rolled back. The sandbox snapshot is still there; try end_sandbox again.")
+                }
+                try restore(snapshot, of: vm)
+                try delete(snapshot, of: vm)
+                try? ejectFinishedSetup(vm)
+                try start(vm)
+            } catch let cancelled as CallContext.Cancelled {
+                startWhenStopped(vm)
+                throw cancelled
             }
-            try restore(snapshot, of: vm)
-            try delete(snapshot, of: vm)
-            try? ejectFinishedSetup(vm)
-            try start(vm)
             notes.append("The sandbox snapshot holds only the disks, so \(vm.name) was stopped, rolled back and started again.")
             let ready = try waitFor(vm, until: .agent, timeout: agentTimeout)
             notes.append(ready.reached

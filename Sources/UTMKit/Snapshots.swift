@@ -34,8 +34,10 @@ extension UTM {
         let output = try runner.run(tell(vm, """
             set out to ""
                 set now to current date
+                set fs to character id 31
+                set rs to character id 30
                 repeat with s in snapshots of vm
-                    set out to out & (id of s) & tab & (name of s) & tab & (((creation date of s) - now) as text) & tab & (((modification date of s) - now) as text) & tab & ((size of s) as text) & tab & ((includes running state of s) as text) & tab & ((data missing of s) as text) & tab & (based on of s) & linefeed
+                    set out to out & (id of s) & fs & (name of s) & fs & (((creation date of s) - now) as text) & fs & (((modification date of s) - now) as text) & fs & ((size of s) as text) & fs & ((includes running state of s) as text) & fs & ((data missing of s) as text) & fs & (based on of s) & rs
                 end repeat
                 return out
             """))
@@ -43,8 +45,7 @@ extension UTM {
     }
 
     static func parseSnapshots(_ output: String, now: Date) -> [Snapshot] {
-        output.split(whereSeparator: \.isNewline).compactMap { line in
-            let p = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+        records(output).compactMap { p in
             guard p.count == 8,
                   let created = Double(p[2]), let modified = Double(p[3]),
                   let size = Double(p[4].replacingOccurrences(of: ",", with: "."))

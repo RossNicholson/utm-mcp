@@ -58,11 +58,20 @@ extension UTM {
         }
         let (path, args) = Self.spooledInvocation(command, shell: shell, arguments: arguments, spool: spool)
         let argList = args.isEmpty ? "" : " with arguments {\(args.map(appleScriptLiteral).joined(separator: ", "))}"
-        let output = try guestScript(vm, timeout: timeout + 60, """
-            set p to execute vm at \(appleScriptLiteral(path))\(argList) output capturing true
-                    set pid to id of p
-                    \(Self.pollScript(timeout: timeout))
-            """)
+        let output: String
+        do {
+            output = try guestScript(vm, timeout: timeout + 60, """
+                set p to execute vm at \(appleScriptLiteral(path))\(argList) output capturing true
+                        set pid to id of p
+                        \(Self.pollScript(timeout: timeout))
+                """)
+        } catch let cancelled as CallContext.Cancelled {
+            // Nobody will ask for this output: delete its files (away from the cancelled call;
+            // ones the command still has open in Windows stay until the next tidy-up).
+            let utm = self, files = spool.files, windows = spool.windows
+            Thread.detachNewThread { utm.removeGuestFiles(files, windows: windows, in: vm) }
+            throw cancelled
+        }
         let result = try Self.parseResult(output)
         guard result.exited else {
             SpoolRegistry.shared.set(spool, vm: vm, pid: result.pid)
@@ -244,7 +253,7 @@ extension UTM {
     /// `private`: a new Linux file stays readable only by root (command input).
     func writeGuestFile(_ path: String, data: Data, append: Bool, private isPrivate: Bool, in vm: VirtualMachine) throws {
         let linux = path.hasPrefix("/")
-        let isNew = linux && !append ? try prepareLinuxFile(path, in: vm) : false
+        let isNew = linux ? try prepareLinuxFile(path, in: vm) : false  // appending can make a file too
         var pieces: [String] = []
         var index = 0
         repeat {
@@ -392,7 +401,7 @@ extension UTM {
         return """
             $user = (Get-CimInstance Win32_ComputerSystem).UserName
             if (-not $user) { [Console]::Error.WriteLine('Nobody is signed in to the desktop, so there is no session to open it in. Sign in first (type_text/click on the sign-in screen).'); exit 2 }
-            $name = 'utm-mcp-' + [guid]::NewGuid()
+            $name = 'utm-mcp-launch-' + [guid]::NewGuid()
             $action = \(action)
             $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel \(elevated ? "Highest" : "Limited")
             $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries

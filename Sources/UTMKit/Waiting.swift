@@ -48,10 +48,12 @@ extension UTM {
                 }
                 if current.status == "started" {
                     do {
-                        let ips = try ipAddresses(of: current, timeout: 20)
+                        // Each look fits in the time that's left, so the wait doesn't overrun.
+                        let step = max(2, min(20, deadline.timeIntervalSinceNow))
+                        let ips = try ipAddresses(of: current, timeout: step)
                         markSetupFinished(current)
                         if target == .agent { return outcome(true, current.status, ips.joined(separator: ", ")) }
-                        if let user = try signedInUser(of: current) { return outcome(true, current.status, user) }
+                        if let user = try signedInUser(of: current, timeout: max(2, min(20, deadline.timeIntervalSinceNow))) { return outcome(true, current.status, user) }
                         lastProblem = "The guest agent answers, but nobody is signed in to Windows yet."
                     } catch let error as ScriptError {
                         lastProblem = error.message
@@ -66,13 +68,13 @@ extension UTM {
     }
 
     /// The Windows user signed in to the console, or nil if nobody is.
-    func signedInUser(of vm: VirtualMachine) throws -> String? {
+    func signedInUser(of vm: VirtualMachine, timeout: TimeInterval = 20) throws -> String? {
         // Tiny output, so the agent's own capture is safe here (no output files needed).
         let (path, args) = Self.invocation("(Get-CimInstance Win32_ComputerSystem).UserName", shell: .powershell, arguments: [])
-        let output = try guestScript(vm, timeout: 80, """
+        let output = try guestScript(vm, timeout: timeout + 10, """
             set p to execute vm at \(appleScriptLiteral(path)) with arguments {\(args.map(appleScriptLiteral).joined(separator: ", "))} output capturing true
                     set pid to id of p
-                    \(Self.pollScript(timeout: 20))
+                    \(Self.pollScript(timeout: timeout))
             """)
         let user = try Self.parseResult(output).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         return user.isEmpty ? nil : user

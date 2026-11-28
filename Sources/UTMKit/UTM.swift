@@ -37,8 +37,10 @@ public struct UTM: Sendable {
         let output = try runner.run("""
             tell application "UTM"
                 set out to ""
+                set fs to character id 31
+                set rs to character id 30
                 repeat with vm in virtual machines
-                    set out to out & (id of vm) & tab & (name of vm) & tab & (status of vm as text) & tab & (backend of vm as text) & linefeed
+                    set out to out & (id of vm) & fs & (name of vm) & fs & (status of vm as text) & fs & (backend of vm as text) & rs
                 end repeat
                 return out
             end tell
@@ -46,9 +48,16 @@ public struct UTM: Sendable {
         return Self.parseList(output)
     }
 
+    /// Lists come back with ASCII unit and record separators between fields and records, which
+    /// can't be in a name (tabs and new lines can). Tab-separated lines are still understood.
+    static func records(_ output: String) -> [[String]] {
+        let modern = output.contains("\u{1F}") || output.contains("\u{1E}")
+        let lines = modern ? output.split(separator: "\u{1E}") : output.split(whereSeparator: \.isNewline)
+        return lines.map { $0.split(separator: modern ? "\u{1F}" : "\t", omittingEmptySubsequences: false).map(String.init) }
+    }
+
     static func parseList(_ output: String) -> [VirtualMachine] {
-        output.split(whereSeparator: \.isNewline).compactMap { line in
-            let parts = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+        records(output).compactMap { parts in
             guard parts.count == 4 else { return nil }
             return VirtualMachine(id: parts[0], name: parts[1], status: parts[2], backend: parts[3])
         }
@@ -116,6 +125,29 @@ public struct UTM: Sendable {
         return data
     }
 
+    // MARK: Version
+
+    /// The oldest UTM whose AppleScript has everything utm-mcp uses.
+    public static let minimumVersion = "5.0.9"
+
+    /// Throws if UTM is older than `minimumVersion`. Asks UTM once per process.
+    public func checkVersion() throws {
+        let version = try UTMVersion.shared.get { try runner.run(#"tell application "UTM" to get version"#) }
+        if !Self.isAtLeast(version, Self.minimumVersion) {
+            throw ScriptError("This UTM is version \(version); utm-mcp needs \(Self.minimumVersion) or later (brew upgrade --cask utm, or mac.getutm.app).")
+        }
+    }
+
+    static func isAtLeast(_ version: String, _ minimum: String) -> Bool {
+        func parts(_ v: String) -> [Int] { v.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) } }
+        let a = parts(version), b = parts(minimum)
+        for i in 0 ..< max(a.count, b.count) {
+            let x = i < a.count ? a[i] : 0, y = i < b.count ? b[i] : 0
+            if x != y { return x > y }
+        }
+        return true
+    }
+
     // MARK: Names
 
     /// Refuses a VM or snapshot name that would break things: one that becomes a path (a slash,
@@ -158,5 +190,18 @@ public struct UTM: Sendable {
             \(command)
         end tell
         """
+    }
+}
+
+/// UTM's version, asked for once.
+final class UTMVersion: @unchecked Sendable {
+    static let shared = UTMVersion()
+    private let lock = NSLock()
+    private var known: String?
+    func get(_ ask: () throws -> String) throws -> String {
+        if let known = lock.withLock({ known }) { return known }
+        let version = try ask().trimmingCharacters(in: .whitespacesAndNewlines)
+        lock.withLock { known = version }
+        return version
     }
 }

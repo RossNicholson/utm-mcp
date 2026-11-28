@@ -338,7 +338,7 @@ extension UTM {
 
     /// Makes `vm`'s hands-off setup ISO in its bundle and puts it in its second removable drive
     /// (where the guest tools go). Downloads the guest tools first if UTM hasn't yet.
-    public func attachWindowsSetup(_ setup: WindowsSetup, to vm: VirtualMachine) throws -> String {
+    public func attachWindowsSetup(_ setup: WindowsSetup, to vm: VirtualMachine, installer: String? = nil) throws -> String {
         try installGuestTools(vm)  // makes sure UTM has downloaded them
         guard let tools = Self.latestGuestToolsISO() else {
             throw ScriptError("UTM's guest tools ISO isn't in \(Self.guestToolsFolder).")
@@ -350,6 +350,7 @@ extension UTM {
         let output = bundle + "utm-mcp-setup.iso"
         try Self.makeWindowsSetupISO(setup, guestToolsISO: tools, output: output)
         try setISO(output, of: vm, drive: 2)
+        if let installer { try? Data(installer.utf8).write(to: URL(fileURLWithPath: bundle + Self.setupInstallerName)) }
         return output
     }
 
@@ -407,6 +408,8 @@ extension UTM {
 extension UTM {
     static let setupISOName = "utm-mcp-setup.iso"
     static let setupDoneName = "utm-mcp-setup.done"
+    /// Holds the path of the Windows ISO the hands-off install came from.
+    static let setupInstallerName = "utm-mcp-setup.installer"
 
     /// Notes that a hands-off install has finished (its guest agent answered, which only happens
     /// after the first-sign-in script has installed the guest tools).
@@ -420,21 +423,32 @@ extension UTM {
         FileManager.default.createFile(atPath: folder.appendingPathComponent(Self.setupDoneName).path, contents: nil)
     }
 
-    /// After a finished hands-off install, empties the VM's removable drives (the Windows ISO and
-    /// the setup ISO) and deletes the setup ISO, so it boots straight from its disk instead of the
-    /// firmware trying the installer first. Only for a stopped VM. Returns whether it did.
+    /// After a finished hands-off install, takes the Windows ISO and the setup ISO out of the VM's
+    /// removable drives (any other ISO stays) and deletes the setup ISO, so it boots straight from
+    /// its disk instead of the firmware trying the installer first. Only for a stopped VM.
+    /// Returns whether it did.
     @discardableResult
     public func ejectFinishedSetup(_ vm: VirtualMachine) throws -> Bool {
         guard let bundle = try? bundlePath(of: vm) else { return false }
         let folder = URL(fileURLWithPath: bundle)
         let done = folder.appendingPathComponent(Self.setupDoneName)
         guard FileManager.default.fileExists(atPath: done.path), try find(vm.id).status == "stopped" else { return false }
+        let setupISO = folder.appendingPathComponent(Self.setupISOName).path
+        let installerFile = folder.appendingPathComponent(Self.setupInstallerName)
+        let ours = [setupISO] + ((try? String(contentsOf: installerFile, encoding: .utf8)).map { [$0] } ?? [])
         // UTM has no eject: a removable drive record without an id is a new, empty drive.
         _ = try runner.run(tell(vm, """
-            set c to configuration of vm
+            set ours to {\(ours.map(appleScriptLiteral).joined(separator: ", "))}
+                set c to configuration of vm
                 set newDrives to {}
                 repeat with d in drives of c
+                    set s to ""
                     if (removable of d) then
+                        try
+                            set s to POSIX path of (source of d)
+                        end try
+                    end if
+                    if (removable of d) and (ours contains s) then
                         set end of newDrives to {removable:true, interface:(interface of d)}
                     else
                         set end of newDrives to {id:(id of d)}
@@ -442,7 +456,8 @@ extension UTM {
                 end repeat
                 update configuration vm with {drives:newDrives}
             """))
-        try? FileManager.default.removeItem(at: folder.appendingPathComponent(Self.setupISOName))
+        try? FileManager.default.removeItem(atPath: setupISO)
+        try? FileManager.default.removeItem(at: installerFile)
         try? FileManager.default.removeItem(at: done)
         return true
     }
