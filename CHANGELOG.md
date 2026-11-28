@@ -6,11 +6,12 @@ Every version so far is a pre-release, made and live-tested on real VMs on 27 an
 
 - A Claude Desktop bundle (`utm-mcp-1.0.1.mcpb`) on each release: open it to install, with read-only, protected VMs, a Mac folder and the longest wait on its settings page.
 - Listed in the MCP registry as `io.github.RossNicholson/utm-mcp`.
+- Homebrew installs it as a formula now, since it's a command-line tool: `brew install rossnicholson/tap/utm-mcp`. If you installed 1.0.0, run `brew uninstall --cask utm-mcp` first.
 - The options can also be set in the environment (`UTM_MCP_READ_ONLY`, `UTM_MCP_PROTECT`, `UTM_MCP_HOST_DIR`, `UTM_MCP_MAX_WAIT`).
 
 ## 1.0.0
 
-- First public release: a signed, notarised universal binary (Apple silicon and Intel), installed with Homebrew (`brew install --cask rossnicholson/tap/utm-mcp`).
+- First public release: a signed, notarised universal binary (Apple silicon and Intel), installed with Homebrew (as a cask in 1.0.0; a formula from 1.0.1).
 - Everything from 0.2 to 0.27 below: VMs, snapshots and sandboxes, screens and input, guest commands and files, hands-off Windows and Linux installs, network controls, and the safety options.
 
 ## 0.27.0

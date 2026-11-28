@@ -4,7 +4,7 @@ Headless MCP server (Swift, stdio) that drives UTM 5.0.9+ through its AppleScrip
 (`/Applications/UTM.app/Contents/Resources/UTM.sdef`). **Read [docs/NOTES.md](docs/NOTES.md)
 first**: layout, how to test, and everything UTM and the guests do that isn't documented.
 
-Repo is PUBLIC (MIT) since 2026-11-28; releases go out through the Homebrew tap (cask utm-mcp). Ross said (2026-11-27): keep building until everything
+Repo is PUBLIC (MIT) since 2026-11-28; releases go out through the Homebrew tap (formula utm-mcp, Formula/utm-mcp.rb; it was a cask in 1.0.0). Ross said (2026-11-27): keep building until everything
 works, do anything with the VMs, install anything in them, accept licence terms (Windows, guest
 tools) without asking.
 

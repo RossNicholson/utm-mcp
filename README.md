@@ -35,8 +35,8 @@ You need macOS 14 or later and [UTM](https://mac.getutm.app) 5.0.9 or later. Wit
 
 ```bash
 brew tap RossNicholson/tap
-brew trust --cask rossnicholson/tap/utm-mcp
-brew install --cask utm-mcp
+brew trust --formula rossnicholson/tap/utm-mcp
+brew install rossnicholson/tap/utm-mcp
 claude mcp add --scope user utm -- "$(brew --prefix)/bin/utm-mcp"
 ```
 

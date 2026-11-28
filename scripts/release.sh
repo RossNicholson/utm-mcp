@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # release.sh: build a universal utm-mcp, sign it with the hardened runtime, notarise it in a zip,
-# check it, and (with --publish) put it on GitHub and bump the Homebrew tap's cask.
+# check it, and (with --publish) put it on GitHub and bump the Homebrew tap's formula.
 #
 # Without --publish it only makes build/utm-mcp-<version>.zip, for testing.
 # CI runs it with --publish when a v1.x tag is pushed (see .github/workflows/release.yml).
@@ -117,19 +117,25 @@ if [[ ! -d "$TAP" ]]; then
   [[ -n "${TAP_PUSH_TOKEN:-}" ]] || fail "tap not found at $TAP and no TAP_PUSH_TOKEN to clone it"
   git clone "https://x-access-token:${TAP_PUSH_TOKEN}@github.com/RossNicholson/homebrew-tap.git" "$TAP"
 fi
-CASKFILE="$TAP/Casks/$CASK.rb"
-[[ -f "$CASKFILE" ]] || cp packaging/utm-mcp.rb "$CASKFILE"
-/usr/bin/sed -i '' -E "s/^  version \".*\"/  version \"$VERSION\"/; s/^  sha256 \".*\"/  sha256 \"$SHA\"/" "$CASKFILE"
-if ! git -C "$TAP" diff --quiet -- "Casks/$CASK.rb" || [[ -n "$(git -C "$TAP" status --porcelain -- "Casks/$CASK.rb")" ]]; then
-  git -C "$TAP" add "Casks/$CASK.rb"
+# utm-mcp is a command-line tool, so it's a formula (it was a cask in 1.0.0).
+FORMULA="$TAP/Formula/$CASK.rb"
+mkdir -p "$TAP/Formula"
+[[ -f "$FORMULA" ]] || cp packaging/utm-mcp-formula.rb "$FORMULA"
+/usr/bin/sed -i '' -E \
+  -e "s#/download/v[^/]+/utm-mcp-[^\"]+\\.zip#/download/v$VERSION/utm-mcp-$VERSION.zip#" \
+  -e "s/^  sha256 \".*\"/  sha256 \"$SHA\"/" "$FORMULA"
+grep -q "utm-mcp-$VERSION.zip" "$FORMULA" && grep -q "$SHA" "$FORMULA" || fail "couldn't update $FORMULA"
+[[ -f "$TAP/Casks/$CASK.rb" ]] && git -C "$TAP" rm -q "Casks/$CASK.rb"
+git -C "$TAP" add "Formula/$CASK.rb"
+if ! git -C "$TAP" diff --cached --quiet; then
   git -C "$TAP" commit -m "utm-mcp $VERSION"
-  git -C "$TAP" push origin main
+  git -C "$TAP" push origin HEAD:main
 fi
 
 step "Checking the published download"
 TMP="$(mktemp -d)"
 curl -sSL -o "$TMP/dl.zip" "https://github.com/$GH_REPO/releases/download/v$VERSION/utm-mcp-$VERSION.zip" || fail "couldn't download the release"
-[[ "$(shasum -a 256 "$TMP/dl.zip" | awk '{print $1}')" == "$SHA" ]] || fail "published zip doesn't match the cask's sha256"
+[[ "$(shasum -a 256 "$TMP/dl.zip" | awk '{print $1}')" == "$SHA" ]] || fail "published zip doesn't match the formula's sha256"
 curl -sSL -o "$TMP/dl.mcpb" "https://github.com/$GH_REPO/releases/download/v$VERSION/utm-mcp-$VERSION.mcpb" || fail "couldn't download the bundle"
 [[ "$(shasum -a 256 "$TMP/dl.mcpb" | awk '{print $1}')" == "$MCPB_SHA" ]] || fail "published bundle doesn't match server.json's sha256"
 rm -rf "$TMP"
