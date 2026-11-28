@@ -45,12 +45,22 @@ func screen(_ items: [(String, CGFloat, CGFloat, CGFloat)]) -> Data {
     return data as Data
 }
 
-@Test func readsTextWhereItWasDrawn() throws {
+/// Runs Vision on a GCD thread. Its synchronous perform waits on work that needs a Swift
+/// concurrency thread, so calling it from a test (which runs on that small pool) can deadlock
+/// on a machine with few cores, as GitHub's 3-core runners did. The server runs calls on its own
+/// queue, so it isn't affected.
+func offPool<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+    try await withCheckedThrowingContinuation { continuation in
+        DispatchQueue.global().async { continuation.resume(with: Result { try work() }) }
+    }
+}
+
+@Test func readsTextWhereItWasDrawn() async throws {
     let png = screen([("Install Wizard", 100, 80, 28), ("Cancel", 600, 600, 14), ("Install", 800, 600, 14)])
-    let all = try ScreenReader.read(png: png)
+    let all = try await offPool { try ScreenReader.read(png: png) }
     #expect(all.map(\.text).contains("Install Wizard"))
 
-    let install = try ScreenReader.read(png: png, query: "install")
+    let install = try await offPool { try ScreenReader.read(png: png, query: "install") }
     #expect(install.count == 2)
     // Sorted top to bottom: the title first, then the small button
     #expect(install[0].line == "Install Wizard")
@@ -61,7 +71,7 @@ func screen(_ items: [(String, CGFloat, CGFloat, CGFloat)]) -> Data {
     #expect(abs(install[1].centerX - 822) < 20 && abs(install[1].centerY - 608) < 10)
     #expect(install[1].isWholeLine("install") && !install[0].isWholeLine("install"))
 
-    #expect(try ScreenReader.read(png: png, query: "Finish").isEmpty)
+    #expect(try await offPool { try ScreenReader.read(png: png, query: "Finish") }.isEmpty)
 }
 
 @Test func encodesCentresAndHidesRepeatedLine() throws {
@@ -85,14 +95,17 @@ func screen(_ items: [(String, CGFloat, CGFloat, CGFloat)]) -> Data {
     #expect(ScreenReader.ranges(of: "ok", in: ScreenReader.latinised("\u{043E}K")).count == 1)
 }
 
-@Test func readsTheRealWindowsDialog() throws {
+// Vision reads small text differently on GitHub's virtual Macs (no Neural Engine), so this one
+// only runs on real hardware.
+@Test(.disabled(if: ProcessInfo.processInfo.environment["CI"] != nil, "Vision differs on virtual CI Macs"))
+func readsTheRealWindowsDialog() async throws {
     // A real winver screenshot from Windows 11 Dev (1024×768), checked in as a fixture.
     let url = Bundle.module.url(forResource: "winver", withExtension: "png", subdirectory: "Fixtures")!
     let png = try Data(contentsOf: url)
-    let ok = try ScreenReader.read(png: png, query: "OK")
+    let ok = try await offPool { try ScreenReader.read(png: png, query: "OK") }
     #expect(ok.count == 1)
     #expect(ok.first?.text == "oK" || ok.first?.text == "OK")
-    #expect(try ScreenReader.read(png: png, query: "Version 26H2").count == 1)
+    #expect(try await offPool { try ScreenReader.read(png: png, query: "Version 26H2") }.count == 1)
 }
 
 @Test func closeMatchesAllowAFewMisreadLetters() {

@@ -100,6 +100,6 @@ let ukSetup = WindowsSetup(username: "dev", password: nil, locale: "en-GB", time
     #expect(!UTM.isFirmwareFallback(["Installing Windows 11", "Cancel"]))
 }
 
-@Test func warmingUpVisionDoesntThrowOrHang() {
-    ScreenReader.warmUp()
+@Test func warmingUpVisionDoesntThrowOrHang() async throws {
+    try await offPool { ScreenReader.warmUp() }
 }
