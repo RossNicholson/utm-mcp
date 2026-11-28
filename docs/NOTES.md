@@ -208,3 +208,23 @@ Set `UTM_MCP_CACHE` if the cloud image cache shouldn't go in `~/Library/Caches/u
 - `start vm saving false` runs a VM without writing to its disks; changes are gone when it stops.
 - A lockdown sandbox saves the VM's settings in `utm-mcp-sandbox-network.json` in its bundle, and
   end_sandbox (keep or roll back) restores them, restarting the VM if it has to.
+
+## macOS guests (Apple Virtualization)
+
+All seen live on UTM 5.0.9, macOS 27.2 host and guest.
+
+- **No guest agent.** UTM's `execute`, `open file` and friends are QEMU-only. Apple's framework has virtio sockets, but only the process that owns the `VZVirtualMachine` (UTM) can open them. So utm-mcp uses SSH: its own ed25519 key in `~/Library/Application Support/utm-mcp/ssh` (`UTM_MCP_SSH_DIR`), passwordless sudo through `/etc/sudoers.d/utm-mcp` (checked with `visudo -cf`), and per-VM `utm-mcp-ssh.json` (mode 600) and `utm-mcp-known_hosts` in the bundle. The first connection, with the account's password, gets it from `SSH_ASKPASS` (a one-off script reading a private file) with `SSH_ASKPASS_REQUIRE=force`, so it's never on a command line.
+- **Finding the guest:** its MAC address from config.plist, looked up in `/var/db/dhcpd_leases` (newest lease first), then `arp -an`. A failed ssh is told apart from a stopped VM by asking UTM for its status.
+- **Commands** run detached in `/var/tmp/utm-mcp/<pid>/` (`cmd`, `in`, `out`, `err`, `code`), so long jobs survive the SSH connection and `check_command` works as in Windows. The script travels as base64 in `$4`: reading a length-prefixed script from stdin with `head -c` could eat the command's own input. Output comes back base64 with `tr -d '\n'`. `LANG=en_US.UTF-8` is exported, or text comes out as MacRoman. `as_user` is `launchctl asuser <uid> sudo -u <user> -H`.
+- **Installing:** `create_vm` with `macRecoveryIpsw` only uses an IPSW when the VM is made in UTM's own storage; after a move UTM ignored it and downloaded 25 GB itself. So it's made there, `install vm` (poll `query install`), then moved. UTM also keeps a copy of the IPSW in its container's Caches.
+- **Unattended setup:** `start vm provisioning {full name, username, password, automatic login, remote login}` only takes on the first start, so utm-mcp keeps the setup in `utm-mcp-macos-setup.json` in the bundle until that start has happened, and `start_vm` runs it if `create_vm` couldn't. About 2 minutes from start to SSH.
+- **Two at once:** a third macOS VM won't start ("The number of virtual machines exceeds the limit"). Checked before the install, not after.
+- **Window:** closing a macOS VM's UTM window pauses and stops it. Minimised, screenshots and keys still work.
+- **Shutting down:** the power button only asks on screen ("Are you sure you want to shut down…"), so `stop_vm` request runs `shutdown -h now` over SSH first.
+- **Snapshots** need the VM stopped ("must be stopped for this snapshot operation"); sandboxes stop, snapshot and restart. Disposable starts work.
+- **Clones** keep the same `MachineIdentifier` (and so serial number) unless given a new `VZMacMachineIdentifier`; utm-mcp gives every clone its own.
+- **Pasting** is `pbcopy` as the user, a 0.3 s pause (the first paste was sometimes still empty), then cmd+v. The keyboard layout is read from `com.apple.HIToolbox AppleSelectedInputSources`.
+- **Mouse moves, drags, scrolls and reading controls** need the Accessibility permission (TCC) inside the guest, so they aren't offered. Clicks work through UTM.
+- **Network:** Apple VMs have shared, host and bridged modes, no isolation or port forwards; clipboard sharing is `Virtualization.ClipboardSharing` in config.plist. Host mode has no internet (checked).
+- **share_folder:** a hidden account (`IsHidden`, shell `/usr/bin/false`, UID 450–499) with an SMB password hash. macOS only keeps the SMB-NT hash when it's turned on with `pwpolicy -sethashtypes SMB-NT on`, which segfaults unless given an admin's name and password (`-a -p`) and the account already has a password; the password is then set again to make the hash. The dslocal plist can't be edited directly over SSH (no Full Disk Access). `sharing -a … -S name -s 001 -g 000`, smbd bootstrapped with launchctl, and ACLs for the share account on the folder plus `search` on the folders above. Folders inside Desktop, Documents, Downloads (and Library) mount as "No such file or directory": privacy protection keeps smbd out.
+- **Vision** now and then fails to load its Neural Engine model in a long-running process (`e5rtError … 13`); text reading tries once more on the CPU.

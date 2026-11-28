@@ -74,10 +74,7 @@ extension UTM {
         let id = UUID().uuidString.prefix(8)
         let guestArchive = windows ? "C:\\Windows\\Temp\\utm-mcp-\(id).tar.gz" : "/tmp/utm-mcp-\(id).tar.gz"
         if !windows { _ = try prepareLinuxFile(guestArchive, in: vm) }  // private while it's there
-        _ = try guestScript(vm, timeout: 3600, """
-            set f to open file vm at \(appleScriptLiteral(guestArchive)) for writing
-                    push f from POSIX file \(appleScriptLiteral(archive))
-            """)
+        try pushGuestFile(archive, to: guestArchive, in: vm)
         let result: GuestCommandResult
         if windows {
             result = try run("""
@@ -98,7 +95,8 @@ extension UTM {
             // Unpacked as root, then handed to the owner of the folder it went into.
             result = try run("""
                 a=\(Self.shQuote(guestArchive)); d=\(Self.shQuote(guestPath))
-                if [ -d "$d" ]; then o=$(stat -c %u:%g "$d"); else mkdir -p "$d" && o=$(stat -c %u:%g "$(dirname "$d")") && chown "$o" "$d"; fi || { rm -f "$a"; exit 1; }
+                owner() { stat -c %u:%g "$1" 2>/dev/null || stat -f %u:%g "$1"; }
+                if [ -d "$d" ]; then o=$(owner "$d"); else mkdir -p "$d" && o=$(owner "$(dirname "$d")") && chown "$o" "$d"; fi || { rm -f "$a"; exit 1; }
                 tar -xzf "$a" -C "$d" --no-same-owner; rc=$?
                 if [ $rc -eq 0 ]; then tar -tzf "$a" | sed 's#^\\./##; s#/.*##' | sort -u | while IFS= read -r n; do [ -n "$n" ] && chown -hR "$o" "$d/$n"; done; fi
                 rm -f "$a"; exit $rc
@@ -168,10 +166,7 @@ extension UTM {
         guard FileManager.default.createFile(atPath: archive, contents: nil) else {
             throw ScriptError("Couldn't create a file in \(parent) on the Mac.")
         }
-        _ = try guestScript(vm, timeout: 3600, """
-            set f to open file vm at \(appleScriptLiteral(guestArchive)) for reading
-                    pull f to POSIX file \(appleScriptLiteral(archive))
-            """)
+        try pullGuestFile(guestArchive, toHostFile: archive, in: vm)
         // bsdtar already refuses absolute paths and ".." in an archive.
         try Self.tool("/usr/bin/tar", ["-xzf", archive, "-C", staging, "--no-same-owner"])
         var links = 0

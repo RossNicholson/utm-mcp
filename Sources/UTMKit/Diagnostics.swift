@@ -78,6 +78,40 @@ extension UTM {
         """
     }
 
+    /// macOS: system and hardware overview, the unified log's errors and faults, crash and hang
+    /// reports (.ips) from the system and every user, panic reports, and launchd jobs that exited
+    /// with an error.
+    static func macDiagnosticsScript(folder: String, hours: Int, dumps: Bool) -> String {
+        """
+        o=\(shQuote(folder)); h=\(hours); umask 077; mkdir -p "$o"; s="$o/summary.txt"
+        { sw_vers; uname -a; uptime; df -h /; vm_stat; system_profiler SPHardwareDataType SPSoftwareDataType SPDisplaysDataType 2>/dev/null; } > "$o/system.txt" 2>&1
+        log show --last "${h}h" --predicate 'messageType == error OR messageType == fault' --style compact > "$o/log-errors.txt" 2>&1
+        log show --last 30m --style compact > "$o/log-last-30-minutes.txt" 2>&1
+        launchctl list 2>/dev/null | awk 'NR > 1 && $2 != "0" && $2 != "-"' > "$o/failed-jobs.txt"
+        e=$(grep -c ' E ' "$o/log-errors.txt" 2>/dev/null); f=$(grep -c ' F ' "$o/log-errors.txt" 2>/dev/null)
+        echo "Unified log, last $h h: ${e:-0} errors, ${f:-0} faults (log-errors.txt)." > "$s"
+        j=$(wc -l < "$o/failed-jobs.txt" | tr -d ' ')
+        [ "$j" -gt 0 ] && echo "launchd jobs that last exited with an error: $j (failed-jobs.txt): $(awk '{print $3}' "$o/failed-jobs.txt" | head -8 | tr '\\n' ' ')" >> "$s"
+        mkdir -p "$o/reports"
+        for d in /Library/Logs/DiagnosticReports /Users/*/Library/Logs/DiagnosticReports; do
+            [ -d "$d" ] || continue
+            find "$d" -maxdepth 2 -type f \\( -name '*.ips' -o -name '*.crash' -o -name '*.hang' -o -name '*.panic' -o -name '*.diag' \\) -mmin -$((h * 60)) -size -100M 2>/dev/null | while IFS= read -r r; do cp "$r" "$o/reports/"; done
+        done
+        n=$(ls "$o/reports" | wc -l | tr -d ' ')
+        if [ "$n" -gt 0 ]; then
+            echo "Crash, hang and panic reports: $n (reports): $(ls "$o/reports" | sed -E 's/[-_][0-9]{4}-[0-9]{2}-[0-9]{2}.*//' | sort | uniq -c | awk '{printf "%s%s x%s", (NR > 1 ? ", " : ""), $2, $1}')." >> "$s"
+            p=$(ls "$o/reports" | grep -ciE 'panic')
+            [ "${p:-0}" -gt 0 ] && echo "Kernel panics: $p." >> "$s"
+        else rmdir "$o/reports"; fi
+        if \(dumps ? "true" : "false") && [ -d /cores ]; then
+            mkdir -p "$o/cores"
+            find /cores -maxdepth 1 -type f -mmin -$((h * 60)) -size -1024M 2>/dev/null | while IFS= read -r c; do cp "$c" "$o/cores/"; done
+            c=$(ls "$o/cores" | wc -l | tr -d ' '); [ "$c" -gt 0 ] && echo "Core dumps copied: $c (cores)." >> "$s" || rmdir "$o/cores"
+        fi
+        cat "$s"
+        """
+    }
+
     static func linuxDiagnosticsScript(folder: String, hours: Int, dumps: Bool) -> String {
         """
         o=\(shQuote(folder)); h=\(hours); umask 077; mkdir -p "$o"; s="$o/summary.txt"
@@ -115,6 +149,8 @@ extension UTM {
         let guestFolder = windows ? "C:\\Windows\\Temp\\utm-mcp-diagnostics-\(id)" : "/tmp/utm-mcp-diagnostics-\(id)"
         let result = windows
             ? try run(Self.windowsDiagnosticsScript(folder: guestFolder, hours: hours, dumps: dumps, dxdiag: dxdiag), shell: .powershell, timeout: 900, in: vm)
+            : Self.usesSSH(vm)
+            ? try run(Self.macDiagnosticsScript(folder: guestFolder, hours: hours, dumps: dumps), shell: .sh, timeout: 900, in: vm)
             : try run(Self.linuxDiagnosticsScript(folder: guestFolder, hours: hours, dumps: dumps), shell: .sh, timeout: 600, in: vm)
         defer {
             _ = windows

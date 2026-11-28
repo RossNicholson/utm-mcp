@@ -2,6 +2,14 @@
 
 Every version so far is a pre-release, made and live-tested on real VMs on 27 and 28 November 2026.
 
+## Unreleased
+
+- macOS guests on Apple Virtualization. They have no guest agent, so utm-mcp reaches them over SSH with its own key and passwordless sudo.
+- `create_vm os macos` downloads macOS from Apple (checked and cached), installs it and sets it up hands-off: an administrator account, automatic login and Remote Login, ready in about 15 minutes. `install_guest_tools` sets up SSH access for a Mac VM made by hand.
+- On macOS guests: `run_command` (as root or as the signed-in user, background jobs with `check_command`), the file tools, `launch_app`, `install_app` (.pkg, .dmg, .zip, .app), `collect_diagnostics`, `share_folder`, typing in the guest's layout with pasting for anything else, `wait_for_vm` until signed in, snapshots and sandboxes, clones with their own machine identity, and network mode and clipboard sharing in `configure_vm`.
+- `stop_vm` shuts a macOS guest down over SSH, rather than pressing the power button, which only asks on screen.
+- Reading the screen tries again on the CPU when Vision's Neural Engine model fails to load.
+
 ## 1.0.1
 
 - A Claude Desktop bundle (`utm-mcp-1.0.1.mcpb`) on each release: open it to install, with read-only, protected VMs, a Mac folder and the longest wait on its settings page.

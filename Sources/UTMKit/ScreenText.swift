@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import CoreML
 import Vision
 
 /// A piece of text found on a VM's screen, in screenshot pixels (origin top left), the same
@@ -76,13 +77,28 @@ public enum ScreenReader {
             throw ScriptError("The screenshot isn't an image Vision can read.")
         }
         let width = CGFloat(image.width), height = CGFloat(image.height)
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false  // UI labels, file names and code aren't prose
-        // Latin-script languages only. Even so Vision sometimes returns a Cyrillic "о" in "OK",
-        // so lookalike letters are swapped back too (see `latinised`).
-        request.recognitionLanguages = ["en-GB", "en-US", "fr-FR", "de-DE", "es-ES", "it-IT", "pt-BR"]
-        try VNImageRequestHandler(cgImage: enlarged(image), options: [:]).perform([request])
+        func makeRequest() -> VNRecognizeTextRequest {
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false  // UI labels, file names and code aren't prose
+            // Latin-script languages only. Even so Vision sometimes returns a Cyrillic "о" in "OK",
+            // so lookalike letters are swapped back too (see `latinised`).
+            request.recognitionLanguages = ["en-GB", "en-US", "fr-FR", "de-DE", "es-ES", "it-IT", "pt-BR"]
+            return request
+        }
+        let big = enlarged(image)
+        var request = makeRequest()
+        do {
+            try VNImageRequestHandler(cgImage: big, options: [:]).perform([request])
+        } catch {
+            // Vision's Neural Engine model now and then fails to load in a long-running process
+            // (seen live: e5rtError ... 13). Once more on the CPU, which doesn't use it.
+            request = makeRequest()
+            if let cpu = MLComputeDevice.allComputeDevices.first(where: { if case .cpu = $0 { return true } else { return false } }) {
+                try? request.setComputeDevice(cpu, for: .main)
+            }
+            try VNImageRequestHandler(cgImage: big, options: [:]).perform([request])
+        }
 
         func pixels(_ box: CGRect) -> (Int, Int, Int, Int) {
             // Vision boxes are 0…1 with the origin at the bottom left.

@@ -261,21 +261,34 @@ extension UTM {
     public func installApp(hostPath: String?, guestPath: String?, kind: InstallerKind, arguments: String?,
                            timeout: Int, wait: TimeInterval? = nil, in vm: VirtualMachine) throws -> InstallOutcome {
         let path: String
+        let mac = Self.usesSSH(vm)
+        if mac, hostPath != nil, kind != .auto { throw ScriptError("kind is for Windows installers; in macOS leave it out (.pkg, .dmg, .zip and .app are told apart by name).") }
         if let hostPath {
-            path = Self.guestInstallerPath(for: hostPath)
+            if mac {
+                // Its own folder, so it keeps its name (an .app is installed under it).
+                let folder = "/var/tmp/utm-mcp-installer-\(UUID().uuidString.prefix(8))"
+                _ = try macScript(vm, #"mkdir -m 700 "$1""#, arguments: [folder])
+                path = folder + "/" + (hostPath as NSString).lastPathComponent
+            } else {
+                path = Self.guestInstallerPath(for: hostPath)
+            }
             try copyToGuest(hostPath: hostPath, guestPath: path, in: vm)
         } else if let guestPath {
             path = guestPath
         } else {
             throw ScriptError("Say which installer: a path on the Mac, or one in the guest (C:\\…).")
         }
-        let script = Self.installScript(path: path, kind: kind, arguments: arguments, timeout: timeout, deleteAfter: hostPath != nil)
+        let script = mac ? Self.macInstallScript(path: path, timeout: timeout, deleteAfter: hostPath != nil)
+            : Self.installScript(path: path, kind: kind, arguments: arguments, timeout: timeout, deleteAfter: hostPath != nil)
         let result: GuestCommandResult
         do {
-            result = try run(script, shell: .powershell, timeout: min(wait ?? .infinity, TimeInterval(timeout + 180)), in: vm)
+            result = try run(script, shell: mac ? .sh : .powershell, timeout: min(wait ?? .infinity, TimeInterval(timeout + 180)), in: vm)
         } catch {
             // The script never ran (or its call was cancelled before it began): don't leave the copy.
-            if hostPath != nil { removeGuestFiles([path], windows: true, in: vm) }
+            if hostPath != nil {
+                if mac { _ = try? macScript(vm, #"rm -rf "$(dirname "$1")""#, arguments: [path]) }
+                else { removeGuestFiles([path], windows: true, in: vm) }
+            }
             throw error
         }
         guard result.exited else {

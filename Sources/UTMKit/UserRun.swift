@@ -139,6 +139,9 @@ extension UTM {
     /// `elevated` runs it as administrator without a UAC prompt (the user must be an admin).
     public func runAsUser(_ command: String, shell: GuestShell, arguments: [String] = [], input: String? = nil,
                           elevated: Bool, timeout: TimeInterval, in vm: VirtualMachine) throws -> GuestCommandResult {
+        if Self.usesSSH(vm) {
+            return try macRun(command, shell: shell, arguments: arguments, input: input, timeout: timeout, asUser: true, elevated: elevated, in: vm)
+        }
         guard shell != .sh else {
             throw ScriptError("as_user is for Windows guests (it uses the desktop session). In Linux, run it with sh and su/sudo -u instead.")
         }

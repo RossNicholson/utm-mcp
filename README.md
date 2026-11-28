@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Let Claude Code drive your UTM virtual machines.</strong><br>
-  An MCP server for the Mac that drives <a href="https://mac.getutm.app">UTM</a>: make Windows and Linux VMs with no clicking, see and click their screens, run commands, move files, and try things in a sandbox you can roll back. One native binary; UTM is still the app you see.
+  An MCP server for the Mac that drives <a href="https://mac.getutm.app">UTM</a>: make Windows, Linux and macOS VMs with no clicking, see and click their screens, run commands, move files, and try things in a sandbox you can roll back. One native binary; UTM is still the app you see.
 </p>
 
 <p align="center">
@@ -68,6 +68,10 @@ Options go after the binary (`utm-mcp --help` lists them). The first four can al
 
 Ubuntu, Debian and Fedora VMs come from the official Arm64 cloud images, checked against their published checksums and cached. They're set up and running in under a minute, with your Mac's SSH keys and the guest agent.
 
+> *"Make me a macOS VM on my external drive."*
+
+`create_vm os macos` downloads the newest macOS for virtual Macs from Apple (about 20 GB, checked against Apple's SHA-1 and cached), installs it and sets it up with UTM's unattended setup: an administrator account (`dev` with a random password, unless you give your own), automatic login and Remote Login. It's at the desktop and ready for commands in about 15 minutes. The unattended setup needs macOS 27 or later on the Mac and in the guest.
+
 > *"In a sandbox on my Windows VM, install this build of my app, check it starts, bring me its log, then roll back."*
 
 > *"My game crashed in the VM. Find out why."*
@@ -78,16 +82,16 @@ Ubuntu, Debian and Fedora VMs come from the official Arm64 cloud images, checked
 
 | Area | Tools |
 |---|---|
-| **VMs** | `list_vms`, `get_vm` (everything about one VM, including its IP addresses), `create_vm` (Windows 11 hands-off, Ubuntu, Debian, Fedora, any ISO), `clone_vm` (instant APFS clones), `configure_vm` (also network mode, isolation, port forwards, clipboard sharing, or `lockdown`), `set_iso`, `install_guest_tools`, `delete_vm` |
+| **VMs** | `list_vms`, `get_vm` (everything about one VM, including its IP addresses), `create_vm` (Windows 11 and macOS hands-off, Ubuntu, Debian, Fedora, any ISO), `clone_vm` (instant APFS clones), `configure_vm` (also network mode, isolation, port forwards, clipboard sharing, or `lockdown`), `set_iso`, `install_guest_tools` (or SSH access for a macOS VM made by hand), `delete_vm` |
 | **Power** | `start_vm` (or `disposable`, saving nothing), `stop_vm` (clean shutdown, force, kill or suspend), `wait_for_vm` (until started, stopped, the guest agent answers, or someone signs in) |
 | **Snapshots** | `list_snapshots`, `create_snapshot`, `restore_snapshot`, `rename_snapshot`, `overwrite_snapshot`, `delete_snapshot`, and `start_sandbox` / `end_sandbox` to try anything and roll it back, copying logs out first (`lockdown` also cuts the VM off from the internet and your Mac) |
 | **Screen** | `screenshot` (scaled so its pixels are the ones clicks use), `find_text` (reads the screen offline with Apple's Vision, and can wait for words to appear or go), `click` (at a point or on words), `type_text` (in the guest's keyboard layout), `press_keys`, `mouse` (hover, drag, scroll) |
 | **Controls** | `find_elements` / `click_element`: find, click, press or fill Windows controls by name with UI Automation, including icons with no visible text |
-| **Inside the guest** | `run_command` (PowerShell, cmd or sh; as SYSTEM or as the signed-in user; any amount of output), `check_command`, `read_guest_file`, `write_guest_file`, `launch_app` (opens a program on the user's desktop) |
-| **Files** | `copy_to_guest` / `copy_from_guest` (files or whole folders), `share_folder` / `unshare_folder` (a Windows folder mounted on the Mac) |
-| **Testing** | `install_app` (silent installs of .msi, .msix, Inno, NSIS and WiX installers, with what got installed and why a failure failed), `collect_diagnostics` (crashes, hangs, blue screens, dumps, event logs, dxdiag; the journal and core dumps on Linux) |
+| **Inside the guest** | `run_command` (PowerShell, cmd or sh; as SYSTEM or root, or as the signed-in user; any amount of output), `check_command`, `read_guest_file`, `write_guest_file`, `launch_app` (opens a program on the user's desktop) |
+| **Files** | `copy_to_guest` / `copy_from_guest` (files or whole folders), `share_folder` / `unshare_folder` (a Windows or macOS guest's folder mounted on the Mac) |
+| **Testing** | `install_app` (silent installs of .msi, .msix, Inno, NSIS and WiX installers, or .pkg, .dmg, .zip and .app in macOS, with what got installed and why a failure failed), `collect_diagnostics` (crashes, hangs, blue screens, dumps, event logs, dxdiag; the journal and core dumps on Linux; unified log errors and crash reports on macOS) |
 
-Commands and file tools need the guest agent: UTM's guest tools in Windows (`create_vm` installs them), `qemu-guest-agent` in Linux (cloud images have it).
+Commands and file tools need the guest agent: UTM's guest tools in Windows (`create_vm` installs them), `qemu-guest-agent` in Linux (cloud images have it). macOS guests have no guest agent, so utm-mcp uses SSH instead, with its own key and passwordless sudo: `create_vm os macos` sets that up, and `install_guest_tools` with the username and password does it for a Mac VM you made yourself (turn on Remote Login in its Sharing settings first).
 
 ## Safety
 
@@ -102,9 +106,9 @@ These are guard rails, not a security boundary. Text on a VM's screen or in its 
 
 ## Limits
 
-- Tested on Apple silicon with Windows 11 ARM, Ubuntu 24.04 and 22.04, Debian 13 and Fedora 45, on UTM's QEMU backend.
-- Apple Virtualization VMs (macOS guests) have no guest agent, so the tools that work inside a guest don't work there.
-- Windows only: `mouse`, `find_elements`, `click_element`, `install_app`, `share_folder`, `launch_app`, `as_user`, pasting text, and the hands-off install.
+- Tested on Apple silicon with Windows 11 ARM, Ubuntu 24.04 and 22.04, Debian 13 and Fedora 45 on UTM's QEMU backend, and macOS 27 on Apple Virtualization.
+- Windows only: `mouse`, `find_elements` and `click_element` (macOS keeps mouse moves and reading other apps' controls behind its Accessibility permission). Windows and macOS only: `install_app`, `share_folder`, `launch_app`, `as_user` and pasting text.
+- macOS guests: at most two run at once (Apple's limit). Closing a macOS VM's UTM window stops it; minimised is fine. They can't be cut off from the Mac (`lockdown`), since utm-mcp reaches them over SSH; `network host` keeps them off the internet. `share_folder` can't share a folder inside a user's Desktop, Documents, Downloads or Library (macOS privacy protection keeps file sharing out). `create_vm os macos` first installs in UTM's own storage on the internal drive (about 20 GB free needed), then moves the VM to the folder you chose.
 - `type_text` presses keys for US and UK layouts; in Windows, other layouts and characters are pasted through the guest's clipboard.
 - UTM can't snapshot a running VM with 3D graphics or an NVMe disk, so sandboxes on those VMs restart them (under a minute).
 

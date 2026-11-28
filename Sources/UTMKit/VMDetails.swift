@@ -59,10 +59,15 @@ extension UTM {
         let data = bundle.map { URL(fileURLWithPath: $0).appendingPathComponent("Data") }
 
         var disks: [VMDetails.Disk] = []
-        for drive in plist["Drive"] as? [[String: Any]] ?? [] where (drive["ImageType"] as? String) == "Disk" {
+        // Apple VMs' drives have no ImageType: fixed ones are raw .img files (a removable one is an ISO).
+        let apple = vm.backend == "apple"
+        for drive in plist["Drive"] as? [[String: Any]] ?? [] where (drive["ImageType"] as? String) == "Disk" || (apple && !(drive["Removable"] as? Bool ?? false)) {
             let file = drive["ImageName"] as? String
-            let size = file.flatMap { name in data.flatMap { Self.qcow2Size(atPath: $0.appendingPathComponent(name).path) } }
-            disks.append(.init(interface: drive["Interface"] as? String ?? "?", sizeGiB: size.map { (Double($0) / 1_073_741_824 * 10).rounded() / 10 },
+            let size = file.flatMap { name in data.flatMap { folder -> Int64? in
+                let path = folder.appendingPathComponent(name).path
+                return Self.qcow2Size(atPath: path) ?? (apple ? (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? nil : nil)
+            } }
+            disks.append(.init(interface: drive["Interface"] as? String ?? (apple ? ((drive["Nvme"] as? Bool ?? false) ? "NVMe" : "VirtIO") : "?"), sizeGiB: size.map { (Double($0) / 1_073_741_824 * 10).rounded() / 10 },
                                file: file.flatMap { name in data?.appendingPathComponent(name).path }))
         }
         // What's in the removable drives is kept by UTM, not in the bundle.

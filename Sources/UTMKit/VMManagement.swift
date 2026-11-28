@@ -1,4 +1,5 @@
 import Foundation
+import Virtualization
 
 /// What kind of guest create_vm sets a VM up for.
 public enum GuestOS: String, CaseIterable, Sendable {
@@ -322,6 +323,14 @@ extension UTM {
                 networks[i]["MacAddress"] = randomMAC()
             }
             config["Network"] = networks
+        }
+        // A virtual Mac's machine identifier is its serial number and hardware UUID: a copy with
+        // the same one looks like the same Mac to Apple's services, so it gets its own.
+        if var system = config["System"] as? [String: Any], var platform = system["MacPlatform"] as? [String: Any],
+           platform["MachineIdentifier"] != nil {
+            platform["MachineIdentifier"] = VZMacMachineIdentifier().dataRepresentation
+            system["MacPlatform"] = platform
+            config["System"] = system
         }
         let out = try PropertyListSerialization.data(fromPropertyList: config, format: .xml, options: 0)
         try out.write(to: url)

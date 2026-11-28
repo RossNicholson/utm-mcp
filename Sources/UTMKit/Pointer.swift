@@ -226,6 +226,29 @@ extension UTM {
         return id
     }
 
+    /// The signed-in macOS user's keyboard layout name (e.g. "British", "U.S.", "ABC"), or nil.
+    public func macKeyboardLayout(of vm: VirtualMachine) -> String? {
+        if let known = GuestLayouts.shared.get(vm) { return known }
+        guard vm.status == "started", let result = try? macRun("""
+            defaults read com.apple.HIToolbox AppleSelectedInputSources 2>/dev/null | grep '"KeyboardLayout Name"' | head -1 | sed 's/.*= //; s/;$//; s/"//g'
+            """, shell: .sh, arguments: [], input: nil, timeout: 30, asUser: true, in: vm), result.exitCode == 0 else {
+            GuestLayouts.shared.set(vm, nil)
+            return nil
+        }
+        let name = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        GuestLayouts.shared.set(vm, name.isEmpty ? nil : name)
+        return name.isEmpty ? nil : name
+    }
+
+    /// The scan-code layout for a macOS keyboard layout name, if it's one utm-mcp can type with.
+    public static func layout(forMacName name: String) -> KeyboardLayout? {
+        switch name {
+        case "U.S.", "US", "ABC", "U.S. International - PC": return name.contains("International") ? nil : .us
+        case "British", "British - PC", "ABC - UK": return .gb
+        default: return nil
+        }
+    }
+
     /// The scan-code layout for a Windows keyboard layout id, if it's one utm-mcp can type with.
     /// Only the plain layouts: 00010409 (Dvorak), 00020409 (US International) and the like aren't.
     public static func layout(forWindowsID id: String) -> KeyboardLayout? {
@@ -244,6 +267,14 @@ extension UTM {
     /// Types `text` by putting it on the signed-in user's clipboard and pressing Ctrl+V: any
     /// characters, whatever the keyboard layout. Windows guests.
     public func paste(_ text: String, into vm: VirtualMachine) throws {
+        if Self.usesSSH(vm) {
+            let result = try macRun("pbcopy && echo set", shell: .sh, arguments: [], input: text, timeout: 60, asUser: true, in: vm)
+            guard result.exited, result.exitCode == 0, result.stdout.contains("set") else {
+                throw ScriptError("Couldn't put the text on \(vm.name)'s clipboard: \(result.stderr)")
+            }
+            try CallContext.pause(0.3)  // the app sees the new clipboard
+            return try press(["cmd+v"], on: vm)
+        }
         let result = try runAsUser("Set-Clipboard -Value ([Console]::In.ReadToEnd()); 'set'", shell: .powershell, input: text,
                                    elevated: false, timeout: 60, in: vm)
         guard result.exited, result.exitCode == 0, result.stdout.contains("set") else {

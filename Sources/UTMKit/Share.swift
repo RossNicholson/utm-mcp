@@ -161,18 +161,33 @@ extension UTM {
     }
 
     public func shareFolder(_ vm: VirtualMachine, guestFolder: String, mountPoint: String?) throws -> SharedFolder {
+        let share = Self.shareName(for: vm)
+        let password: String
+        if Self.usesSSH(vm) {
+            password = try macShareFolder(vm, guestFolder: guestFolder)
+        } else {
+            password = try windowsShareFolder(vm, guestFolder: guestFolder, share: share)
+        }
+        return try mountShare(vm, share: share, password: password, guestFolder: guestFolder, mountPoint: mountPoint)
+    }
+
+    func windowsShareFolder(_ vm: VirtualMachine, guestFolder: String, share: String) throws -> String {
         if let reason = Self.refusedShareReason(guestFolder) {
             throw ScriptError("\(guestFolder) can't be shared: \(reason), and sharing it would open all of it to the Mac. Share a folder of its own, like C:\\Shared or C:\\Users\\dev\\Desktop\\Builds.")
         }
         guard try guestIsWindows(shell: .none, command: "cmd.exe", in: vm) else {
-            throw ScriptError("share_folder works with Windows guests for now (it uses Windows' own file sharing). In Linux, copy_to_guest/copy_from_guest move files.")
+            throw ScriptError("share_folder works with Windows and macOS guests (it uses their own file sharing). In Linux, copy_to_guest/copy_from_guest move files.")
         }
-        let share = Self.shareName(for: vm)
         let password = Self.sharePassword()
         let result = try run(Self.shareScript(folder: guestFolder, share: share, password: password), shell: .powershell, timeout: 120, in: vm)
         guard result.exited && result.exitCode == 0 else {
             throw ScriptError("Couldn't share \(guestFolder) in \(vm.name): \(result.stderr.isEmpty ? result.stdout : result.stderr)")
         }
+        return password
+    }
+
+    /// Mounts the guest's share on the Mac with the share account's password.
+    func mountShare(_ vm: VirtualMachine, share: String, password: String, guestFolder: String, mountPoint: String?) throws -> SharedFolder {
         let address = try reachableIPv4(of: vm)
         // A mount from before (the password has just changed, or the VM restarted) goes first.
         // (From any address: a restarted VM can come back on a different one.)
@@ -204,7 +219,7 @@ extension UTM {
         guard status == 0, let path = (mounted?.takeRetainedValue() as? [String])?.first else {
             let reason = status == ENETUNREACH || status == EHOSTUNREACH || status == ETIMEDOUT
                 ? " The Mac couldn't reach \(address) on port 445 (SMB): the VM's network must be shared or host mode."
-                : status == EAUTH || status == 80 ? " Windows refused the share account's password." : ""
+                : status == EAUTH || status == 80 ? " The guest refused the share account's password." : ""
             throw ScriptError("Shared \(guestFolder) in \(vm.name), but couldn't mount smb://\(address)/\(share) on the Mac (error \(status): \(String(cString: strerror(status)))).\(reason)")
         }
         return SharedFolder(guestFolder: guestFolder, shareName: share, address: address, mountPoint: path)
@@ -224,8 +239,12 @@ extension UTM {
         }
         var guest: String?
         if (try? ipAddresses(of: vm, timeout: 20)) != nil {
-            let result = try run(Self.unshareScript(share: share), shell: .powershell, timeout: 120, in: vm)
-            guest = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            if Self.usesSSH(vm) {
+                guest = try macScript(vm, Self.macUnshareScript, arguments: [share, Self.shareAccount], timeout: 120).trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                let result = try run(Self.unshareScript(share: share), shell: .powershell, timeout: 120, in: vm)
+                guest = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
         }
         return (unmounted, guest)
     }

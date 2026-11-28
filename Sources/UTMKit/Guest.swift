@@ -46,6 +46,7 @@ extension UTM {
     /// Output goes through files in the guest (see `GuestSpool`), so any amount of it is safe.
     public func run(_ command: String, shell: GuestShell, arguments: [String] = [], input: String? = nil,
                     timeout: TimeInterval, in vm: VirtualMachine) throws -> GuestCommandResult {
+        if Self.usesSSH(vm) { return try macRun(command, shell: shell, arguments: arguments, input: input, timeout: timeout, in: vm) }
         let long = shell == .powershell && command.utf8.count > Self.longScriptLimit
         let spool = GuestSpool(windows: try guestIsWindows(shell: shell, command: command, in: vm), hasInput: input != nil, hasScript: long)
         if let input, let path = spool.stdin {
@@ -82,6 +83,7 @@ extension UTM {
 
     /// Checks on a command that was still running when run_command returned.
     public func commandResult(pid: Int, timeout: TimeInterval, in vm: VirtualMachine) throws -> GuestCommandResult {
+        if Self.usesSSH(vm) { return try macCommandResult(pid: pid, timeout: timeout, in: vm) }
         let output: String
         do {
             output = try guestScript(vm, timeout: timeout + 60, """
@@ -221,6 +223,7 @@ extension UTM {
 
     /// Reads a guest file, up to `maxBytes` (plus one byte, so callers can tell it was cut).
     public func readGuestFile(_ path: String, maxBytes: Int, in vm: VirtualMachine) throws -> Data {
+        if Self.usesSSH(vm) { return try macReadFile(path, maxBytes: maxBytes, in: vm) }
         let output = try guestScript(vm, timeout: 600, """
             set f to open file vm at \(appleScriptLiteral(path)) for reading
                     set out to ""
@@ -252,6 +255,7 @@ extension UTM {
 
     /// `private`: a new Linux file stays readable only by root (command input).
     func writeGuestFile(_ path: String, data: Data, append: Bool, private isPrivate: Bool, in vm: VirtualMachine) throws {
+        if Self.usesSSH(vm) { return try macWriteFile(path, data: data, append: append, private: isPrivate, in: vm) }
         let linux = path.hasPrefix("/")
         let isNew = linux ? try prepareLinuxFile(path, in: vm) : false  // appending can make a file too
         var pieces: [String] = []
@@ -286,6 +290,7 @@ extension UTM {
             _ = try copyFolderToGuest(hostFolder: hostPath, guestPath: guestPath, in: vm)
             return
         }
+        if Self.usesSSH(vm) { return try macWriteFile(guestPath, fromHostFile: hostPath, append: false, in: vm) }
         let isNew = guestPath.hasPrefix("/") ? try prepareLinuxFile(guestPath, in: vm) : false
         _ = try guestScript(vm, timeout: 3600, """
             set f to open file vm at \(appleScriptLiteral(guestPath)) for writing
@@ -320,10 +325,7 @@ extension UTM {
             throw ScriptError("Couldn't create a file in \(folder) on the Mac.")
         }
         do {
-            _ = try guestScript(vm, timeout: 3600, """
-                set f to open file vm at \(appleScriptLiteral(guestPath)) for reading
-                        pull f to POSIX file \(appleScriptLiteral(partial))
-                """)
+            try pullGuestFile(guestPath, toHostFile: partial, in: vm)
             Self.quarantine(partial)
             if FileManager.default.fileExists(atPath: target) {
                 _ = try FileManager.default.replaceItemAt(URL(fileURLWithPath: target), withItemAt: URL(fileURLWithPath: partial))
@@ -366,8 +368,34 @@ extension UTM {
         return candidate
     }
 
-    /// The guest's IP addresses, IPv4 first.
+    /// Copies a guest file into the existing Mac file `hostFile`, through the guest agent or SSH.
+    func pullGuestFile(_ guestPath: String, toHostFile hostFile: String, in vm: VirtualMachine) throws {
+        if Self.usesSSH(vm) { return try macPull(guestPath, toHostFile: hostFile, in: vm) }
+        _ = try guestScript(vm, timeout: 3600, """
+            set f to open file vm at \(appleScriptLiteral(guestPath)) for reading
+                    pull f to POSIX file \(appleScriptLiteral(hostFile))
+            """)
+    }
+
+    /// Copies the Mac file `hostFile` to `guestPath` (replacing it), through the guest agent or SSH.
+    func pushGuestFile(_ hostFile: String, to guestPath: String, in vm: VirtualMachine) throws {
+        if Self.usesSSH(vm) { return try macWriteFile(guestPath, fromHostFile: hostFile, append: false, private: true, in: vm) }
+        _ = try guestScript(vm, timeout: 3600, """
+            set f to open file vm at \(appleScriptLiteral(guestPath)) for writing
+                    push f from POSIX file \(appleScriptLiteral(hostFile))
+            """)
+    }
+
+    /// The guest's IP addresses, IPv4 first. For an Apple Virtualization VM, its address once
+    /// utm-mcp can reach it as root over SSH.
     public func ipAddresses(of vm: VirtualMachine, timeout: TimeInterval = 60) throws -> [String] {
+        if Self.usesSSH(vm) {
+            let out = try ssh(vm, Self.rootCommand("true"), timeout: min(timeout, 30))
+            guard out.status == 0 else {
+                throw ScriptError("\(vm.name) answers over SSH, but utm-mcp can't act as root there (\(out.stderr)). Run install_guest_tools with the guest's username and password to set it up again.")
+            }
+            return [try sshHost(of: vm)]
+        }
         let output = try guestScript(vm, timeout: timeout, """
             set AppleScript's text item delimiters to linefeed
                     return (query ip vm) as text
@@ -433,9 +461,11 @@ extension UTM {
     }
 
     /// Starts a program on the signed-in user's desktop (Windows guests).
-    public func launch(_ program: String, arguments: String?, workingDirectory: String?, elevated: Bool,
+    /// `argumentList` is used in macOS guests (each item one argument); `arguments` in Windows.
+    public func launch(_ program: String, arguments: String?, argumentList: [String] = [], workingDirectory: String?, elevated: Bool,
                        in vm: VirtualMachine) throws -> GuestCommandResult {
-        try run(Self.launchScript(program: program, arguments: arguments, workingDirectory: workingDirectory, elevated: elevated),
+        if Self.usesSSH(vm) { return try macLaunch(program, arguments: argumentList, workingDirectory: workingDirectory, in: vm) }
+        return try run(Self.launchScript(program: program, arguments: arguments, workingDirectory: workingDirectory, elevated: elevated),
                 shell: .powershell, timeout: 60, in: vm)
     }
 }

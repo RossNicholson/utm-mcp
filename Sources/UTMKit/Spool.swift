@@ -208,6 +208,7 @@ extension UTM {
 
     /// Whether the command runs in a Windows guest. Only shell none needs to look.
     func guestIsWindows(shell: GuestShell, command: String, in vm: VirtualMachine) throws -> Bool {
+        if Self.usesSSH(vm) { return false }  // macOS (Apple backend): no Windows there
         switch shell {
         case .powershell, .cmd: return true
         case .sh: return false
@@ -267,6 +268,10 @@ extension UTM {
     /// Deletes guest files without waiting for it to finish.
     func removeGuestFiles(_ paths: [String], windows: Bool, in vm: VirtualMachine) {
         guard !paths.isEmpty else { return }
+        if Self.usesSSH(vm) {
+            _ = try? ssh(vm, Self.rootCommand(#"rm -f "$@""#, arguments: paths), timeout: 60)
+            return
+        }
         let (path, arguments) = windows
             ? ("cmd.exe", ["/d", "/c", "del", "/q"] + paths)
             : ("/bin/rm", ["-f"] + paths)

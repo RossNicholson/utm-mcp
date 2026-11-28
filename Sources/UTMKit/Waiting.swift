@@ -54,7 +54,7 @@ extension UTM {
                         markSetupFinished(current)
                         if target == .agent { return outcome(true, current.status, ips.joined(separator: ", ")) }
                         if let user = try signedInUser(of: current, timeout: max(2, min(20, deadline.timeIntervalSinceNow))) { return outcome(true, current.status, user) }
-                        lastProblem = "The guest agent answers, but nobody is signed in to Windows yet."
+                        lastProblem = Self.usesSSH(current) ? "SSH works, but nobody is signed in at the guest's screen yet (it's at the login window)." : "The guest agent answers, but nobody is signed in to Windows yet."
                     } catch let error as ScriptError {
                         lastProblem = error.message
                     }
@@ -69,6 +69,7 @@ extension UTM {
 
     /// The Windows user signed in to the console, or nil if nobody is.
     func signedInUser(of vm: VirtualMachine, timeout: TimeInterval = 20) throws -> String? {
+        if Self.usesSSH(vm) { return try macConsoleUser(vm, timeout: timeout) }
         // Tiny output, so the agent's own capture is safe here (no output files needed).
         let (path, args) = Self.invocation("(Get-CimInstance Win32_ComputerSystem).UserName", shell: .powershell, arguments: [])
         let output = try guestScript(vm, timeout: timeout + 10, """
@@ -87,6 +88,11 @@ extension UTM {
     /// Returns false if the guest agent isn't answering.
     public func requestGuestShutdown(_ vm: VirtualMachine) throws -> Bool {
         guard (try? ipAddresses(of: vm, timeout: 20)) != nil else { return false }
+        if Self.usesSSH(vm) {
+            // Detached, so the reply comes back before the connection goes.
+            _ = try ssh(vm, Self.rootCommand("(sleep 1; /sbin/shutdown -h now) > /dev/null 2>&1 &"), timeout: 30)
+            return true
+        }
         let windows = try guestIsWindows(shell: .none, command: "shutdown", in: vm)
         let (path, arguments) = windows
             ? ("shutdown.exe", ["/s", "/t", "0"])

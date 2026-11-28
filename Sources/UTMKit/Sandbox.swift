@@ -12,6 +12,13 @@ extension UTM {
     /// Stops `vm` and waits up to `wait` seconds. With `request`, an unanswered power button is
     /// pressed again after 15 s, and after 30 s the guest is asked through its guest agent.
     public func shutDown(_ vm: VirtualMachine, method: StopMethod, wait: TimeInterval) throws -> ShutDownOutcome {
+        // macOS answers the power button with an "Are you sure?" dialog that waits for a click,
+        // so shut it down over SSH when that works, and press the button only when it doesn't.
+        if method == .request && Self.usesSSH(vm) && vm.status == "started", (try? requestGuestShutdown(vm)) == true {
+            if wait == 0 { return ShutDownOutcome(status: try find(vm.id).status, how: ["shut down over SSH"]) }
+            let now = try self.wait(for: vm, status: "stopped", timeout: wait)
+            return ShutDownOutcome(status: now.status, how: ["shut down over SSH (the power button would only ask on screen)"])
+        }
         try stop(vm, method: method)
         if wait == 0 { return ShutDownOutcome(status: try find(vm.id).status, how: []) }
         var now = try self.wait(for: vm, status: "stopped", timeout: method == .request ? min(wait, 15) : wait)
@@ -74,6 +81,8 @@ extension UTM {
     static func needsStoppedSnapshot(_ error: ScriptError) -> Bool {
         error.message.contains("GPU acceleration") || error.message.contains("NVMe")
             || error.message.contains("does not support snapshots")
+            // Apple Virtualization VMs (macOS guests) only take snapshots while stopped.
+            || error.message.contains("must be stopped for this snapshot")
     }
 
     /// The sandbox `vm` is in, if any.
@@ -99,7 +108,7 @@ extension UTM {
             shutDownAsked = true
             let down = try shutDown(vm, method: .request, wait: 120)
             guard down.stopped else {
-                throw ScriptError("\(vm.name) uses GPU acceleration, so it has to be stopped for the sandbox snapshot, but it didn't shut down within 120s (it's \(down.status)). Stop it with stop_vm, then start_sandbox again.")
+                throw ScriptError("\(vm.name) has to be stopped for the sandbox snapshot (\(Self.usesSSH(vm) ? "Apple Virtualization VMs only take snapshots while stopped" : "it uses GPU acceleration or an NVMe disk")), but it didn't shut down within 120s (it's \(down.status)). Stop it with stop_vm, then start_sandbox again.")
             }
             try? ejectFinishedSetup(vm)
             let snapshot: Snapshot
@@ -111,11 +120,11 @@ extension UTM {
                 throw ScriptError("\(vm.name) was shut down for the sandbox snapshot, but UTM couldn't take it, so it was started again and no sandbox began. UTM said: \((error as? ScriptError)?.message ?? "\(error)")")
             }
             try start(vm)
-            var notes = ["UTM can't snapshot \(vm.name) while it runs (\(error.message.contains("NVMe") ? "it has an NVMe disk" : "it uses GPU acceleration")), so it was shut down, snapshotted (disks only) and started again."]
+            var notes = ["UTM can't snapshot \(vm.name) while it runs (\(Self.usesSSH(vm) ? "Apple Virtualization VMs only take snapshots while stopped" : error.message.contains("NVMe") ? "it has an NVMe disk" : "it uses GPU acceleration")), so it was shut down, snapshotted (disks only) and started again."]
             let ready = try waitFor(vm, until: .agent, timeout: agentTimeout)
             notes.append(ready.reached
-                ? "Its guest agent answered after \(ready.seconds)s."
-                : "Its guest agent hadn't answered after \(ready.seconds)s; wait_for_vm until agent before guest commands.")
+                ? "\(Self.agentName(vm)) answered after \(ready.seconds)s."
+                : "\(Self.agentName(vm)) hadn't answered after \(ready.seconds)s; wait_for_vm until agent before guest commands.")
             return SandboxStarted(snapshot: snapshot, restarted: true, notes: notes)
             } catch let cancelled as CallContext.Cancelled {
                 if shutDownAsked { startWhenStopped(vm) }
@@ -165,8 +174,8 @@ extension UTM {
             try start(vm)
             let ready = try waitFor(vm, until: .agent, timeout: agentTimeout)
             notes.append(ready.reached
-                ? "Its guest agent answered after \(ready.seconds)s."
-                : "Its guest agent hadn't answered after \(ready.seconds)s; wait_for_vm until agent before guest commands.")
+                ? "\(Self.agentName(vm)) answered after \(ready.seconds)s."
+                : "\(Self.agentName(vm)) hadn't answered after \(ready.seconds)s; wait_for_vm until agent before guest commands.")
         }
         return SandboxStarted(snapshot: snapshot, restarted: wasRunning, notes: notes)
     }
@@ -225,7 +234,7 @@ extension UTM {
             if restart {
                 try start(vm)
                 let ready = try waitFor(vm, until: .agent, timeout: agentTimeout)
-                notes.append("\(vm.name) was shut down and started again for that\(ready.reached ? "; its guest agent answered after \(ready.seconds)s" : "; wait_for_vm until agent before guest commands").")
+                notes.append("\(vm.name) was shut down and started again for that\(ready.reached ? "; \(Self.agentName(vm).lowercased()) answered after \(ready.seconds)s" : "; wait_for_vm until agent before guest commands").")
             }
             return SandboxEnded(snapshot: snapshot, kept: true, status: try find(vm.id).status, notes: notes)
         }
@@ -251,8 +260,8 @@ extension UTM {
             notes.append("The sandbox snapshot holds only the disks, so \(vm.name) was stopped, rolled back and started again.")
             let ready = try waitFor(vm, until: .agent, timeout: agentTimeout)
             notes.append(ready.reached
-                ? "Its guest agent answered after \(ready.seconds)s."
-                : "Its guest agent hadn't answered after \(ready.seconds)s; wait_for_vm until agent before guest commands.")
+                ? "\(Self.agentName(vm)) answered after \(ready.seconds)s."
+                : "\(Self.agentName(vm)) hadn't answered after \(ready.seconds)s; wait_for_vm until agent before guest commands.")
         } else {
             try restore(snapshot, of: vm)
             try delete(snapshot, of: vm)

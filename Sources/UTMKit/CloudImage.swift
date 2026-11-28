@@ -409,7 +409,7 @@ extension UTM {
 
     func finishLinuxFile(_ path: String, isNew: Bool, in vm: VirtualMachine) {
         guard isNew else { return }
-        _ = try? run("f=\(Self.shQuote(path)); chown \"$(stat -c %u:%g \"$(dirname \"$f\")\")\" \"$f\" && chmod 644 \"$f\"",
+        _ = try? run("f=\(Self.shQuote(path)); o=$(stat -c %u:%g \"$(dirname \"$f\")\" 2>/dev/null || stat -f %u:%g \"$(dirname \"$f\")\"); chown \"$o\" \"$f\" && chmod 644 \"$f\"",
                      shell: .sh, timeout: 30, in: vm)
     }
 

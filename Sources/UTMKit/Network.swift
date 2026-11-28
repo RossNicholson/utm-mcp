@@ -67,6 +67,14 @@ extension UTM {
                                guestAddress: (f["GuestAddress"] as? String).flatMap { $0.isEmpty ? nil : $0 })
         }
         let sharing = plist["Sharing"] as? [String: Any] ?? [:]
+        if (plist["Backend"] as? String) == "Apple" {
+            // Apple VMs keep clipboard sharing under Virtualization, and have no isolation,
+            // port forwards or UTM folder sharing.
+            let virtualization = plist["Virtualization"] as? [String: Any] ?? [:]
+            return NetworkSettings(mode: cards.isEmpty ? "none" : (first["Mode"] as? String ?? "shared").lowercased(),
+                                   isolated: false, portForwards: [],
+                                   clipboard: virtualization["ClipboardSharing"] as? Bool ?? false, folderSharing: "none")
+        }
         return NetworkSettings(mode: cards.isEmpty ? "none" : (first["Mode"] as? String ?? "shared").lowercased(),
                                isolated: first["IsolateFromHost"] as? Bool ?? false,
                                portForwards: forwards,
@@ -87,7 +95,8 @@ extension UTM {
 
     /// Changes a stopped QEMU VM's network and sharing. Port forwards need the emulated network.
     public func setNetwork(_ vm: VirtualMachine, to settings: NetworkSettings) throws {
-        guard vm.backend == "qemu" else { throw ScriptError("Network settings can only be changed on QEMU VMs.") }
+        if vm.backend == "apple" { return try setAppleNetwork(vm, to: settings) }
+        guard vm.backend == "qemu" else { throw ScriptError("Network settings can only be changed on QEMU and Apple Virtualization VMs.") }
         guard try find(vm.id).status == "stopped" else {
             throw ScriptError("\(vm.name) has to be stopped to change its network or sharing. Use stop_vm first.")
         }
@@ -118,6 +127,45 @@ extension UTM {
             sharing["ClipboardSharing"] = settings.clipboard
             sharing["DirectoryShareMode"] = settings.folderSharing == "none" ? "None" : settings.folderSharing
             plist["Sharing"] = sharing
+            try PropertyListSerialization.data(fromPropertyList: plist, format: format, options: 0).write(to: url, options: .atomic)
+            _ = try runner.run(tell(vm, "reload configuration vm"))
+        }
+    }
+
+    /// Apple Virtualization VMs: network mode (shared, host for no internet, bridged) and
+    /// clipboard sharing. utm-mcp reaches them over SSH, so they can't be cut off from the Mac.
+    func setAppleNetwork(_ vm: VirtualMachine, to settings: NetworkSettings) throws {
+        guard try find(vm.id).status == "stopped" else {
+            throw ScriptError("\(vm.name) has to be stopped to change its network or sharing. Use stop_vm first.")
+        }
+        guard ["shared", "host", "bridged"].contains(settings.mode) else {
+            throw ScriptError("Apple Virtualization VMs take network shared, host (the Mac only, no internet) or bridged.")
+        }
+        if settings.isolated {
+            throw ScriptError("\(vm.name) can't be isolated from the Mac: it's an Apple Virtualization VM, which utm-mcp reaches over SSH from the Mac. network host keeps it off the internet.")
+        }
+        if !settings.portForwards.isEmpty {
+            throw ScriptError("Apple Virtualization VMs have no port forwards: the Mac reaches the guest at its own address (get_vm shows it).")
+        }
+        if settings.folderSharing != "none" {
+            throw ScriptError("UTM's folder sharing can't be set up by script for Apple Virtualization VMs: use share_folder instead.")
+        }
+        let bundle = try bundlePath(of: vm)
+        let before = try networkSettings(of: vm)
+        if before.mode == "none" { throw ScriptError("\(vm.name) has no network card to change.") }
+        if before.mode != settings.mode {
+            _ = try runner.run(tell(vm, "update configuration vm with {network interfaces:{{index:0, mode:\(settings.mode)}}}"))
+        }
+        if before.clipboard != settings.clipboard {
+            let url = Self.configPlist(of: vm, bundle: bundle)
+            let data = try Data(contentsOf: url)
+            var format = PropertyListSerialization.PropertyListFormat.xml
+            guard var plist = try PropertyListSerialization.propertyList(from: data, format: &format) as? [String: Any] else {
+                throw ScriptError("Couldn't read \(url.path).")
+            }
+            var virtualization = plist["Virtualization"] as? [String: Any] ?? [:]
+            virtualization["ClipboardSharing"] = settings.clipboard
+            plist["Virtualization"] = virtualization
             try PropertyListSerialization.data(fromPropertyList: plist, format: format, options: 0).write(to: url, options: .atomic)
             _ = try runner.run(tell(vm, "reload configuration vm"))
         }
