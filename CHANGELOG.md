@@ -1,6 +1,15 @@
 # Changelog
 
-Every version so far is a pre-release, made and live-tested on real VMs on 27 November 2026.
+Every version so far is a pre-release, made and live-tested on real VMs on 27 and 28 November 2026.
+
+## 0.24.0
+
+- Files copied out of a guest are checked where they finally land, so a guest's file names (or a folder merged into an existing one) can't put them anywhere else; parts that would run code on the Mac are left out and listed. Copied files are quarantined like downloads.
+- Never written: hidden files and folders in the home folder, `~/Library`, apps, Homebrew and system folders, and `.git/hooks`, `.git/config`, `.claude`, `.vscode`, `.mcp.json`, `.envrc` and CI workflows anywhere. `~/.config` and AI apps' settings are never read either.
+- VM names with `/`, `:`, a leading dot, tabs or new lines are refused (and snapshot names with tabs or new lines); existing VMs with awkward names get safe folder names.
+- With `--host-dir`, `share_folder` mounts inside it.
+- Protected VMs and `--read-only` get no input and no scripts: no wake tap, no `find_elements`, no `collect_diagnostics` on a protected VM.
+- README: these are guard rails, not a security boundary.
 
 ## 0.23.0
 

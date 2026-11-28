@@ -81,6 +81,7 @@ extension UTM {
     /// Saves the VM's current state. Returns the new snapshot.
     @discardableResult
     public func createSnapshot(of vm: VirtualMachine, named name: String? = nil) throws -> Snapshot {
+        if let name { try Self.checkName(name, what: "snapshot name", isPath: false) }
         let named = name.map { " named \(appleScriptLiteral($0))" } ?? ""
         let id: String
         do {
@@ -113,7 +114,8 @@ extension UTM {
 
     /// Renames the snapshot. UTM appends a number if the name is taken. Returns the name it ended up with.
     public func rename(_ snapshot: Snapshot, of vm: VirtualMachine, to name: String) throws -> String {
-        try runner.run(tell(vm, """
+        try Self.checkName(name, what: "snapshot name", isPath: false)
+        return try runner.run(tell(vm, """
             set name of \(snapshotReference(snapshot)) to \(appleScriptLiteral(name))
                 return name of \(snapshotReference(snapshot))
             """))

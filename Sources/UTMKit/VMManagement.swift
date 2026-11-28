@@ -80,6 +80,7 @@ extension UTM {
 
     /// Creates a VM, optionally moves it to a folder, inserts the ISO and, for Windows, UTM's guest tools.
     public func createVM(_ spec: NewVM) throws -> VirtualMachine {
+        try Self.checkName(spec.name)
         if let iso = spec.iso, !FileManager.default.fileExists(atPath: iso) {
             throw ScriptError("No ISO at \(iso).")
         }
@@ -113,6 +114,7 @@ extension UTM {
     }
 
     func checkFolder(_ folder: String, for name: String) throws {
+        try Self.checkName(name)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw ScriptError("The folder \(folder) doesn't exist. Is the drive connected?")
@@ -129,8 +131,9 @@ extension UTM {
         guard vm.status == "stopped" else {
             throw ScriptError("\(vm.name) has to be stopped to move it.")
         }
-        try checkFolder(folder, for: vm.name)
-        let bundle = (folder as NSString).appendingPathComponent(vm.name + ".utm")
+        let bundleName = Self.safeFileName(vm.name)
+        try checkFolder(folder, for: bundleName)
+        let bundle = (folder as NSString).appendingPathComponent(bundleName + ".utm")
         _ = try runner.run(tell(vm, """
             with timeout of 3600 seconds
                     export vm to POSIX file \(appleScriptLiteral(bundle))
@@ -207,7 +210,10 @@ extension UTM {
     public func configure(_ vm: VirtualMachine, name: String? = nil, memoryMiB: Int? = nil, cpuCores: Int? = nil,
                           notes: String? = nil) throws {
         var fields: [String] = []
-        if let name { fields.append("name:\(appleScriptLiteral(name))") }
+        if let name {
+            try Self.checkName(name)
+            fields.append("name:\(appleScriptLiteral(name))")
+        }
         if let memoryMiB { fields.append("memory:\(memoryMiB)") }
         if let cpuCores { fields.append("cpu cores:\(cpuCores)") }
         if let notes { fields.append("notes:\(appleScriptLiteral(notes))") }
@@ -268,6 +274,7 @@ extension UTM {
     /// APFS it's an instant clone that shares unchanged data with it (see CloneResult).
     public func clone(_ vm: VirtualMachine, as name: String, toFolder folder: String? = nil) throws -> CloneResult {
         guard vm.status == "stopped" else { throw ScriptError("\(vm.name) has to be stopped to clone it.") }
+        try Self.checkName(name)
         if try listVMs().contains(where: { $0.id != vm.id && $0.name.caseInsensitiveCompare(name) == .orderedSame }) || vm.name.caseInsensitiveCompare(name) == .orderedSame {
             throw ScriptError("UTM already has a VM called \"\(name)\". Pick another name.")
         }

@@ -311,6 +311,7 @@ extension UTM {
     /// cloud-init seed. Doesn't start it.
     public func createCloudVM(name: String, image: String, setup: CloudSetup, memoryMiB: Int, cpuCores: Int,
                               diskGiB: Int, folder: String?) throws -> VirtualMachine {
+        try Self.checkName(name)
         guard FileManager.default.fileExists(atPath: image) else { throw ScriptError("No cloud image at \(image).") }
         if let folder { try checkFolder(folder, for: name) }
         if try listVMs().contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {

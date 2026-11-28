@@ -109,7 +109,7 @@ extension UTM {
     }
 
     /// Gathers logs, crash reports and dumps from the last `hours` in the guest into `hostFolder`.
-    public func collectDiagnostics(_ vm: VirtualMachine, hours: Int, dumps: Bool, dxdiag: Bool, to hostFolder: String) throws -> Diagnostics {
+    public func collectDiagnostics(_ vm: VirtualMachine, hours: Int, dumps: Bool, dxdiag: Bool, to hostFolder: String, policy: Policy = Policy()) throws -> Diagnostics {
         let windows = try guestIsWindows(shell: .none, command: "probe", in: vm)
         let id = UUID().uuidString.prefix(8)
         let guestFolder = windows ? "C:\\Windows\\Temp\\utm-mcp-diagnostics-\(id)" : "/tmp/utm-mcp-diagnostics-\(id)"
@@ -127,7 +127,7 @@ extension UTM {
         guard (try? guestIsFolder(guestFolder, in: vm)) == true else {
             throw ScriptError("Gathering diagnostics in \(vm.name) failed: \((result.stderr + result.stdout).trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))")
         }
-        let copy = try copyFolderFromGuest(guestPath: guestFolder, hostPath: hostFolder, in: vm)
+        let copy = try copyFolderFromGuest(guestPath: guestFolder, hostPath: hostFolder, policy: policy, in: vm)
         let summary = result.stdout.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         return Diagnostics(folder: copy.path, summary: summary, files: copy.files, bytes: copy.bytes)
     }

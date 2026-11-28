@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import UTMKit
 
-let version = "0.23.0"
+let version = "0.24.0"
 let utm = UTM()
 
 if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {
@@ -736,6 +736,11 @@ func pngSize(_ data: Data) -> (Int, Int)? {
 
 let memoryRange = 256...1_048_576, coreRange = 1...128, diskRange = 1...65_536
 
+/// The wake tap: asked for (true by default), and never for a protected VM or with --read-only.
+func mayWake(_ vm: VirtualMachine, _ arguments: [String: Value]?) -> Bool {
+    (arguments?["wake"]?.boolValue ?? true) && policy.mayWake(vm, pinned: protection.ids)
+}
+
 func requireVM(_ arguments: [String: Value]?) throws -> VirtualMachine {
     guard let nameOrID = arguments?["vm"]?.stringValue, !nameOrID.isEmpty else {
         throw ScriptError("Missing the vm argument (a VM name or UUID).")
@@ -773,7 +778,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         let vm = try requireVM(params.arguments)
         let a = params.arguments
         let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).dateTimeSeparator(.space).timeSeparator(.omitted))
-        let name = "\(vm.name) diagnostics \(stamp)"
+        let name = "\(UTM.safeFileName(vm.name)) diagnostics \(stamp)"
         let target: String
         if let folder = try optionalHostPath(a, "to", writing: true) {
             try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -782,13 +787,16 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
             target = try defaultOutputFolder(name)
         }
         let found = try utm.collectDiagnostics(vm, hours: try intArgument(a, "hours", in: 1...720) ?? 24,
-                                               dumps: a?["dumps"]?.boolValue ?? true, dxdiag: a?["dxdiag"]?.boolValue ?? true, to: target)
+                                               dumps: a?["dumps"]?.boolValue ?? true, dxdiag: a?["dxdiag"]?.boolValue ?? true, to: target, policy: policy)
         return text("Diagnostics from \(vm.name) are in \(found.folder) (\(found.files) files, \(byteCount(found.bytes))); summary.txt has this summary, the other files the detail:\n" + found.summary.map { "- " + $0 }.joined(separator: "\n"))
 
     case "share_folder":
         let vm = try requireVM(params.arguments)
         let folder = params.arguments?["guest_folder"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? "C:\\Shared"
-        let shared = try utm.shareFolder(vm, guestFolder: folder, mountPoint: try optionalHostPath(params.arguments, "mount_point", writing: true))
+        // With --host-dir, the default mount goes in the first of those folders, not /Volumes.
+        let mount = try optionalHostPath(params.arguments, "mount_point", writing: true)
+            ?? (policy.hostDirs.isEmpty ? nil : try defaultOutputFolder(UTM.safeFileName(vm.name) + " shared"))
+        let shared = try utm.shareFolder(vm, guestFolder: folder, mountPoint: mount)
         return text("Shared \(shared.guestFolder) in \(vm.name) and mounted it on the Mac at \(shared.mountPoint) (smb://\(shared.address)/\(shared.shareName)). Files put in either place appear in the other. It stays mounted until the VM stops or restarts: share_folder again then. unshare_folder undoes it.")
 
     case "unshare_folder":
@@ -820,13 +828,17 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         if !wanted.isEmpty {
             let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).dateTimeSeparator(.space).timeSeparator(.omitted))
             let folder = try optionalHostPath(params.arguments, "collect_to", writing: true)
-                ?? (try defaultOutputFolder("\(vm.name) \(stamp)"))
+                ?? (try defaultOutputFolder("\(UTM.safeFileName(vm.name)) \(stamp)"))
             var copied: [String] = [], failed: [String] = []
             for guestPath in wanted {
                 // Never over an existing file, and two guest files with one name both survive.
                 let target = UTM.freePath(for: UTM.guestFileName(guestPath), in: folder, taken: Set(copied))
                 do {
-                    copied.append(try utm.copyOut(guestPath: guestPath, hostPath: target, in: vm).path)
+                    let out = try utm.copyOut(guestPath: guestPath, hostPath: target, policy: policy, in: vm)
+                    copied.append(out.path)
+                    if let refused = out.folder?.refused, !refused.isEmpty {
+                        failed.append("\(guestPath): left out \(refused.joined(separator: ", ")) (places utm-mcp never writes)")
+                    }
                 } catch {
                     failed.append("\(guestPath): \((error as? ScriptError)?.message ?? "\(error)")")
                 }
@@ -890,7 +902,7 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
 
     case "screenshot":
         let vm = try requireVM(params.arguments)
-        let shot = try utm.scaledScreenshot(vm, wake: params.arguments?["wake"]?.boolValue ?? !protection.isProtected(vm))
+        let shot = try utm.scaledScreenshot(vm, wake: mayWake(vm, params.arguments))
         let s = shot.size
         let size = "\(s.scaledWidth)×\(s.scaledHeight) pixels" + (s.scale < 1 ? " (the screen is \(s.width)×\(s.height), scaled to fit)" : "")
             + ". click, mouse and find_text use these pixels."
@@ -1078,13 +1090,13 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
         if waitFor > 0 || gone {
             guard let wanted else { throw ScriptError("Waiting needs text: the words to wait for.") }
             let timeout = policy.capped(Double(waitFor))
-            guard let result = try utm.waitForText(wanted, gone: gone, on: vm, timeout: timeout, wake: params.arguments?["wake"]?.boolValue ?? !protection.isProtected(vm)) else {
+            guard let result = try utm.waitForText(wanted, gone: gone, on: vm, timeout: timeout, wake: mayWake(vm, params.arguments)) else {
                 return text("Gave up after \(Int(timeout))s: \"\(wanted)\" is \(gone ? "still" : "not") on \(vm.name)'s screen. Take a screenshot to see what it shows, or wait again.", isError: true)
             }
             if gone { return text("\"\(wanted)\" has gone from \(vm.name)'s screen (after \(result.seconds)s).") }
             return text("\"\(wanted)\" is on \(vm.name)'s screen (after \(result.seconds)s; pixels, top left 0,0; click the centre):\n" + (try jsonText(result.matches)))
         }
-        let found = try utm.findText(wanted, on: vm, wake: params.arguments?["wake"]?.boolValue ?? !protection.isProtected(vm))
+        let found = try utm.findText(wanted, on: vm, wake: mayWake(vm, params.arguments))
         if found.isEmpty {
             return text(wanted.map { "\"\($0)\" isn't on \(vm.name)'s screen (as far as text recognition can tell). find_text without text lists what is." }
                 ?? "No text recognised on \(vm.name)'s screen. It may be blank or asleep: take a screenshot.")
@@ -1170,10 +1182,11 @@ func handle(_ params: CallTool.Parameters) throws -> CallTool.Result {
     case "copy_from_guest":
         let vm = try requireVM(params.arguments)
         let from = try requireString(params.arguments, "guest_path")
-        let (to, folder) = try utm.copyOut(guestPath: from, hostPath: try hostPath(params.arguments, "host_path", writing: true), in: vm)
+        let (to, folder) = try utm.copyOut(guestPath: from, hostPath: try hostPath(params.arguments, "host_path", writing: true), policy: policy, in: vm)
         if let folder {
             let links = folder.linksDropped == 0 ? "" : " \(folder.linksDropped) link\(folder.linksDropped == 1 ? "" : "s") in it weren't copied (links from the guest are never recreated on the Mac)."
-            return text("Copied the folder \(from) from \(vm.name) to \(to) (\(folder.files) files, \(byteCount(folder.bytes))).\(links)")
+            let refused = folder.refused.isEmpty ? "" : " Left out, because they'd run code on the Mac or are in places utm-mcp never writes: \(folder.refused.prefix(20).joined(separator: ", "))\(folder.refused.count > 20 ? " and \(folder.refused.count - 20) more" : "")."
+            return text("Copied the folder \(from) from \(vm.name) to \(to) (\(folder.files) files, \(byteCount(folder.bytes))).\(links)\(refused)")
         }
         let size = (try? FileManager.default.attributesOfItem(atPath: to)[.size] as? Int) ?? nil
         return text("Copied \(from) from \(vm.name) to \(to)\(size.map { " (\($0) bytes)" } ?? "").")

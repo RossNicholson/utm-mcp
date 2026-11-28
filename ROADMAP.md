@@ -54,6 +54,24 @@ H. ✅ 0.22.0 **More images and diagnostics** — Debian and Fedora cloud images
 I. ✅ 0.23.0 **Launch housekeeping** — LICENSE, README (install, limits, ISO link), public-ready
    developer notes, CI, CHANGELOG, tests for all of the above.
 
+## Before 1.0, second review (2026-11-28)
+
+J. ✅ 0.24.0 **Security** — copies out re-check the final Mac path (guest names can't pick it); VM names
+   that would make paths (`/`, `..`) refused; written Mac files only where they're expected
+   (wider blocklist: Homebrew, git config, MCP client configs, Hammerspoon); share_folder keeps to
+   --host-dir; protected and read-only VMs get no scripts or keys; guest text marked untrusted;
+   README says these are guard rails.
+K. **Protocol** — replies can't interleave on stdout; find_elements' structured content is an
+   object; server instructions; JPEG screenshots; leaner output (no duplicate text, isError only
+   when it couldn't run, compact JSON); correct annotations; unknown tools are protocol errors;
+   output schemas.
+L. **Bugs** — exact matches only in waits and clicks; tabs and new lines in names; --max-wait
+   everywhere; cancelled sandboxes restart the VM; spool reads that fail keep the output; start_vm
+   ejects only our ISOs; as_user tidy-up spares launch_app; keyboard variants; Linux appends 644;
+   failed clones tidied; friendlier AppleScript errors; UTM version check.
+M. **Controls** — network mode, isolation and port forwards; clipboard and sharing switches; a
+   lockdown sandbox; disposable starts; an activity log; tools switched on or off; a VM allow list.
+
 ## Later
 
 - Performance numbers (frame rate, CPU and GPU load while an app runs).

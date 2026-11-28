@@ -289,12 +289,19 @@ extension UTM {
     /// it named like the guest file when it's a folder. It goes to a temporary file first and
     /// replaces the target only once the copy has worked, so a failed copy never leaves an empty
     /// or half-written file where a good one was.
+    ///
+    /// The final path is checked against `policy` (the guest's file name mustn't decide where it
+    /// lands), and the file is quarantined, so macOS checks it before it can run.
     @discardableResult
-    public func copyFromGuest(guestPath: String, hostPath: String, in vm: VirtualMachine) throws -> String {
+    public func copyFromGuest(guestPath: String, hostPath: String, policy: Policy = Policy(), in vm: VirtualMachine) throws -> String {
         var target = hostPath
         var isFolder: ObjCBool = false
         if FileManager.default.fileExists(atPath: hostPath, isDirectory: &isFolder), isFolder.boolValue {
             target = (hostPath as NSString).appendingPathComponent(Self.guestFileName(guestPath))
+        }
+        target = try policy.checkHostPath(target, writing: true)
+        if FileManager.default.fileExists(atPath: target, isDirectory: &isFolder), isFolder.boolValue {
+            throw ScriptError("\(target) on the Mac is a folder, so the file \(guestPath) can't replace it. Give a file path or another folder.")
         }
         let folder = (target as NSString).deletingLastPathComponent
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -308,6 +315,7 @@ extension UTM {
                 set f to open file vm at \(appleScriptLiteral(guestPath)) for reading
                         pull f to POSIX file \(appleScriptLiteral(partial))
                 """)
+            Self.quarantine(partial)
             if FileManager.default.fileExists(atPath: target) {
                 _ = try FileManager.default.replaceItemAt(URL(fileURLWithPath: target), withItemAt: URL(fileURLWithPath: partial))
             } else {
@@ -320,10 +328,20 @@ extension UTM {
         return target
     }
 
-    /// The last part of a Windows or Linux guest path.
+    /// The last part of a Windows or Linux guest path, safe as a file name on the Mac: never
+    /// "." or "..", and with no colons or control characters.
     public static func guestFileName(_ guestPath: String) -> String {
         let name = guestPath.split(whereSeparator: { $0 == "\\" || $0 == "/" }).last.map(String.init) ?? ""
-        return name.isEmpty || name.hasSuffix(":") ? "file" : name
+        if name.isEmpty || name.hasSuffix(":") || name == "." || name == ".." { return "file" }
+        let cleaned = String(name.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || $0 == ":" ? "-" : Character($0) })
+        return cleaned.allSatisfy({ $0 == "." }) ? "file" : cleaned
+    }
+
+    /// Marks a file from a guest the way browsers mark downloads, so Gatekeeper checks it before
+    /// it can run on the Mac.
+    static func quarantine(_ path: String) {
+        let value = String(format: "0081;%08x;utm-mcp;", Int(Date().timeIntervalSince1970))
+        _ = value.withCString { setxattr(path, "com.apple.quarantine", $0, strlen($0), 0, XATTR_NOFOLLOW) }
     }
 
     /// A path for `name` in `folder` that doesn't exist yet and isn't in `taken`: name, then

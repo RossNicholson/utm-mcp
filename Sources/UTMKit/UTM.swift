@@ -116,6 +116,38 @@ public struct UTM: Sendable {
         return data
     }
 
+    // MARK: Names
+
+    /// Refuses a VM or snapshot name that would break things: one that becomes a path (a slash,
+    /// "..", a leading dot), or holds tabs, new lines or other control characters (they split
+    /// the lists read back from UTM).
+    public static func checkName(_ name: String, what: String = "VM name", isPath: Bool = true) throws {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { throw ScriptError("The \(what) can't be empty.") }
+        if name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || $0 == "\u{2028}" || $0 == "\u{2029}" }) {
+            throw ScriptError("The \(what) can't hold tabs, new lines or other control characters.")
+        }
+        guard name.count <= 200 else { throw ScriptError("The \(what) is too long (over 200 characters).") }
+        if isPath {
+            if name.contains("/") || name.contains(":") || name.contains("\\") {
+                throw ScriptError("The \(what) \"\(name)\" can't contain /, \\ or : (it's used as a file name on the Mac).")
+            }
+            if trimmed.hasPrefix(".") { throw ScriptError("The \(what) can't start with a dot (it's used as a file name on the Mac).") }
+        }
+    }
+
+    /// `name` made safe to use as one file or folder name on the Mac, for VMs that already have
+    /// awkward names: slashes, colons and control characters become "-", leading dots go.
+    public static func safeFileName(_ name: String, fallback: String = "VM") -> String {
+        let cleaned = String(name.unicodeScalars.map { scalar -> Character in
+            CharacterSet.controlCharacters.contains(scalar) || "/:\\".unicodeScalars.contains(scalar) ? "-" : Character(scalar)
+        })
+        var result = cleaned.trimmingCharacters(in: .whitespaces)
+        while result.hasPrefix(".") { result.removeFirst() }
+        result = String(result.prefix(200)).trimmingCharacters(in: .whitespaces)
+        return result.isEmpty ? fallback : result
+    }
+
     // MARK: Helpers
 
     /// Wraps a command in a tell block with `vm` bound to the VM, addressed by UUID.

@@ -30,13 +30,19 @@ public struct Policy: Equatable, Sendable {
     /// offered with --read-only.
     public static let lookingTools: Set<String> = [
         "list_vms", "get_vm", "screenshot", "list_snapshots",
-        "read_guest_file", "check_command", "wait_for_vm", "find_text", "find_elements",
+        "read_guest_file", "check_command", "wait_for_vm", "find_text",
     ]
 
     /// Also allowed on a protected VM: they read it, or add something without changing what's
     /// there. (copy_from_guest writes on the Mac, so it isn't a looking tool, but it leaves the
-    /// VM as it was.)
-    public static let protectedAlsoAllows: Set<String> = ["copy_from_guest", "collect_diagnostics", "start_vm", "create_snapshot", "clone_vm"]
+    /// VM as it was.) A protected VM never gets input (keys, clicks, the wake tap) or scripts:
+    /// only utm-mcp's own fixed queries (who's signed in, its IP addresses, file reads).
+    public static let protectedAlsoAllows: Set<String> = ["copy_from_guest", "start_vm", "create_snapshot", "clone_vm"]
+
+    /// Whether a VM may be sent the Ctrl tap that wakes an idle display.
+    public func mayWake(_ vm: VirtualMachine, pinned: Set<String> = []) -> Bool {
+        !readOnly && !isProtected(vm, pinned: pinned)
+    }
 
     public static let usage = """
         utm-mcp: an MCP server (stdio) that drives UTM virtual machines.
@@ -155,31 +161,57 @@ public struct Policy: Equatable, Sendable {
             throw ScriptError("utm-mcp is running read-only (--read-only), so \(tool) isn't available. Only the tools that look (listed by tools/list) can be used.")
         }
         if let vm, isProtected(vm, pinned: pinned), !Self.lookingTools.contains(tool), !Self.protectedAlsoAllows.contains(tool) {
-            throw ScriptError("\(vm.name) is protected (utm-mcp was started with --protect), so \(tool) can't be used on it. It can be looked at (screenshots, snapshots list, reading and copying out files), started, snapshotted and cloned. To change it, the person running utm-mcp has to remove --protect from its command line.")
+            throw ScriptError("\(vm.name) is protected (utm-mcp was started with --protect), so \(tool) can't be used on it. It can be looked at (screenshots, text on screen, snapshots list, reading and copying out files), started, snapshotted and cloned, but gets no input and runs no scripts. To change it, the person running utm-mcp has to remove --protect from its command line.")
         }
     }
 
     // MARK: Mac paths
 
     /// Private places on the Mac no tool reads from or writes to, whatever --host-dir says:
-    /// credentials, keychains, mail and messages, and (for writing) files that run code later.
+    /// credentials, keychains, mail and messages, browsers and AI apps' settings, and (for
+    /// writing) anywhere that holds start-up files, settings or programs, which would run code
+    /// from a guest later.
     static func privatePaths(home: String) -> (read: [String], write: [String]) {
         let read = [
             ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".netrc", ".npmrc", ".pypirc",
-            ".config/gh", ".config/gcloud", ".git-credentials", ".claude", ".claude.json",
+            ".config", ".git-credentials", ".claude", ".claude.json", ".cursor", ".codex", ".gemini",
+            ".zsh_history", ".bash_history", ".python_history", ".password-store", ".local/share/keyrings",
             "Library/Keychains", "Library/Cookies", "Library/Mail", "Library/Messages",
-            "Library/Application Support/com.apple.TCC", "Library/Safari",
-            "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
+            "Library/Application Support/com.apple.TCC", "Library/Safari", "Library/Containers",
+            "Library/Group Containers", "Library/Application Support/Google/Chrome",
+            "Library/Application Support/Firefox", "Library/Application Support/Claude",
+            "Library/Application Support/Code/User", "Library/Application Support/Cursor/User",
+            "Library/Application Support/1Password", "Library/Accounts",
         ].map { home + "/" + $0 }
-        let write = read + [
-            ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".profile",
-            ".config", "Library/LaunchAgents", "Library/Preferences",
-        ].map { home + "/" + $0 } + ["/etc", "/private/etc", "/Library/LaunchAgents", "/Library/LaunchDaemons", "/System", "/usr", "/bin", "/sbin"]
+        // For writing: every hidden file and folder in the home folder (shell start-up files, git
+        // and tool settings, ~/.hammerspoon...), all of ~/Library, apps, and the system's folders.
+        let write = read + [home + "/.", home + "/Library", home + "/Applications"]
+            + ["/Applications", "/Library", "/System", "/etc", "/private/etc", "/private/var/root", "/usr", "/bin", "/sbin", "/opt", "/cores"]
         return (read, write)
     }
 
+    /// Parts of a path, anywhere on the Mac, that are never written: they run code (git hooks and
+    /// settings, editor and AI tool settings in a project, direnv) when someone works in that folder.
+    static let codeRunningParts: [[String]] = [
+        [".git", "hooks"], [".git", "config"], [".claude"], [".cursor"], [".vscode"], [".idea"],
+        [".mcp.json"], [".envrc"], [".direnv"], [".github", "workflows"], [".husky"],
+    ]
+
+    static func runsCode(_ path: String) -> [String]? {
+        let parts = path.split(separator: "/").map { $0.lowercased() }
+        for pattern in codeRunningParts where parts.count >= pattern.count {
+            for start in 0...(parts.count - pattern.count) where Array(parts[start ..< start + pattern.count]) == pattern {
+                return pattern
+            }
+        }
+        return nil
+    }
+
+    /// Whether `path` is `folder` or inside it. A folder ending in "/." stands for every hidden
+    /// entry in its parent (~/. is ~/.zshrc, ~/.config, ...).
     static func isInside(_ path: String, _ folder: String) -> Bool {
-        path == folder || path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
+        if folder.hasSuffix("/.") { return path.hasPrefix(String(folder)) }
+        return path == folder || path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
     }
 
     /// Checks a Mac path a tool is about to read (`writing` false) or write, and returns it with
@@ -190,7 +222,11 @@ public struct Policy: Equatable, Sendable {
         let realHome = Self.realPath(home)
         let (read, write) = Self.privatePaths(home: realHome)
         if let hit = (writing ? write : read).first(where: { Self.isInside(real, $0) }) {
-            throw ScriptError("\(path) is in \(hit.replacingOccurrences(of: realHome, with: "~")), which utm-mcp never \(writing ? "writes to" : "reads from"): it holds private or start-up files. Use another folder.")
+            let place = hit.hasSuffix("/.") ? "a hidden folder or file in the home folder" : hit.replacingOccurrences(of: realHome, with: "~")
+            throw ScriptError("\(path) is in \(place), which utm-mcp never \(writing ? "writes to" : "reads from"): it holds private or start-up files. Use another folder.")
+        }
+        if writing, let parts = Self.runsCode(real) {
+            throw ScriptError("\(path) is in a \(parts.joined(separator: "/")) folder or file, which utm-mcp never writes to: it runs code or sets up tools when someone works in that folder. Use another folder.")
         }
         if !hostDirs.isEmpty && !hostDirs.contains(where: { Self.isInside(real, $0) }) {
             throw ScriptError("\(path) is outside the Mac folders utm-mcp may use (--host-dir \(hostDirs.joined(separator: ", "))). Use a path inside one of them.")

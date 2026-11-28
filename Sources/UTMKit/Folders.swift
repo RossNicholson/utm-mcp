@@ -10,6 +10,9 @@ public struct FolderCopy: Sendable, Equatable {
     public var leftOut: [String] = []
     /// Links in the guest's folder that weren't recreated on the Mac (copying out).
     public var linksDropped = 0
+    /// Files and folders from the guest that weren't put on the Mac because they'd land
+    /// somewhere utm-mcp never writes (git hooks, editor settings, ...), relative to the target.
+    public var refused: [String] = []
 }
 
 extension UTM {
@@ -110,12 +113,12 @@ extension UTM {
 
     /// Copies a guest file, or a folder, to the Mac: a file the quick way, and when that fails
     /// because it's a folder, as a folder. Returns where it went, and for a folder, what was copied.
-    public func copyOut(guestPath: String, hostPath: String, in vm: VirtualMachine) throws -> (path: String, folder: FolderCopy?) {
+    public func copyOut(guestPath: String, hostPath: String, policy: Policy = Policy(), in vm: VirtualMachine) throws -> (path: String, folder: FolderCopy?) {
         do {
-            return (try copyFromGuest(guestPath: guestPath, hostPath: hostPath, in: vm), nil)
+            return (try copyFromGuest(guestPath: guestPath, hostPath: hostPath, policy: policy, in: vm), nil)
         } catch let error where !(error is CallContext.Cancelled) {
             guard (try? guestIsFolder(guestPath, in: vm)) == true else { throw error }
-            let copy = try copyFolderFromGuest(guestPath: guestPath, hostPath: hostPath, in: vm)
+            let copy = try copyFolderFromGuest(guestPath: guestPath, hostPath: hostPath, policy: policy, in: vm)
             return (copy.path, copy)
         }
     }
@@ -124,7 +127,7 @@ extension UTM {
     /// guest folder, when `hostPath` is an existing folder. Unpacked out of sight first; files of
     /// the same name in the target are replaced. Links in the guest's folder are left out, so
     /// nothing from the guest can point somewhere else on the Mac.
-    public func copyFolderFromGuest(guestPath: String, hostPath: String, in vm: VirtualMachine) throws -> FolderCopy {
+    public func copyFolderFromGuest(guestPath: String, hostPath: String, policy: Policy = Policy(), in vm: VirtualMachine) throws -> FolderCopy {
         let windows = Self.isWindowsPath(guestPath)
         var target = hostPath
         var isFolder: ObjCBool = false
@@ -132,6 +135,10 @@ extension UTM {
             target = (hostPath as NSString).appendingPathComponent(Self.guestFileName(guestPath))
         } else if FileManager.default.fileExists(atPath: hostPath) {
             throw ScriptError("\(guestPath) is a folder, but \(hostPath) on the Mac is a file. Give a folder (or a path that doesn't exist yet).")
+        }
+        target = try policy.checkHostPath(target, writing: true)
+        if FileManager.default.fileExists(atPath: target, isDirectory: &isFolder), !isFolder.boolValue {
+            throw ScriptError("\(target) on the Mac is a file, so the folder \(guestPath) can't go there. Give a folder (or a path that doesn't exist yet).")
         }
         let id = UUID().uuidString.prefix(8)
         let guestArchive = windows ? "C:\\Windows\\Temp\\utm-mcp-\(id).tar.gz" : "/tmp/utm-mcp-\(id).tar.gz"
@@ -175,12 +182,27 @@ extension UTM {
                 links += 1
             }
         }
+        // Each file's final place is checked too: a guest folder merged into an existing one
+        // mustn't put anything where utm-mcp never writes (e.g. Library/LaunchAgents in ~).
+        var refused: [String] = []
+        let base = staging.hasSuffix("/") ? staging : staging + "/"
+        let entries = FileManager.default.enumerator(atPath: staging)
+        while let relative = entries?.nextObject() as? String {
+            let final = (target as NSString).appendingPathComponent(relative)
+            if (try? policy.checkHostPath(final, writing: true)) == nil {
+                try FileManager.default.removeItem(atPath: base + relative)
+                entries?.skipDescendants()
+                refused.append(relative)
+            } else {
+                Self.quarantine(base + relative)
+            }
+        }
         let size = Self.folderSize(staging)
         if FileManager.default.fileExists(atPath: target) {
             try Self.tool("/usr/bin/ditto", [staging, target])  // merges, replacing same-named files
         } else {
             try FileManager.default.moveItem(atPath: staging, toPath: target)
         }
-        return FolderCopy(path: target, files: size.files, bytes: size.bytes, linksDropped: links)
+        return FolderCopy(path: target, files: size.files, bytes: size.bytes, linksDropped: links, refused: refused)
     }
 }

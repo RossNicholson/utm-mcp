@@ -43,8 +43,10 @@ public enum Sandbox {
     public static let prefix = "utm-mcp sandbox"
 
     static func snapshotName(label: String?) -> String {
-        guard let label = label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty else { return prefix }
-        return "\(prefix): \(label)"
+        // Tabs and new lines would split the snapshot list read back from UTM.
+        let flat = label.map { String($0.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) ? " " : Character($0) }) }
+        guard let label = flat?.trimmingCharacters(in: .whitespaces), !label.isEmpty else { return prefix }
+        return "\(prefix): \(label.prefix(150))"
     }
 }
 
