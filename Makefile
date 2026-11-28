@@ -1,4 +1,4 @@
-.PHONY: build release test icon clean
+.PHONY: build release test icon clean dist
 
 build:
 	swift build
@@ -9,6 +9,11 @@ release:
 
 test:
 	swift test
+
+# A signed, notarised universal zip in build/, without publishing (needs NOTARY_PROFILE or
+# NOTARY_KEY_P8/NOTARY_KEY_ID/NOTARY_ISSUER_ID). Releases are cut by pushing a v1.x tag.
+dist:
+	scripts/release.sh
 
 # Redraws docs/icon.png from scripts/render-icon.swift
 icon:
