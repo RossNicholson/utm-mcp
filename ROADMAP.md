@@ -75,12 +75,11 @@ M. ✅ 0.27.0 **Controls** — network mode, isolation and port forwards; clipbo
 ## Later
 
 - Performance numbers (frame rate, CPU and GPU load while an app runs).
-- Click by name with Windows UI Automation; zoom/crop screenshots; screen recording; visual diff;
-  paste via the guest clipboard.
-- Simple guest tools: processes, services, registry, files; copy whole folders; winget/apt installs;
-  one-tap Windows settings; inventory.
-- Port forwarding, network modes, USB devices, display/sound, serial console, export/import, move_vm.
-- Resource guard (RAM), disk tidy and compaction, auto-stop idle VMs, activity log.
+- Zoom/crop screenshots; screen recording; visual diff.
+- Simple guest tools: processes, services, registry, files; winget/apt installs; one-tap Windows
+  settings; inventory.
+- USB devices, display/sound, serial console, export/import, move_vm.
+- Resource guard (RAM), disk tidy and compaction, auto-stop idle VMs.
 - MCP progress notifications, prompts, resources; menu bar companion in the house style.
 - macOS VMs on the Apple backend; ISO downloads; templates and recipes; remote debugging;
   testing across several VMs; optional OpenSSH route and persistent PowerShell sessions.
