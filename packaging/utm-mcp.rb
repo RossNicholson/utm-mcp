@@ -7,7 +7,7 @@ cask "utm-mcp" do
   desc "MCP server that lets AI assistants drive UTM virtual machines"
   homepage "https://github.com/RossNicholson/utm-mcp"
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
   depends_on cask: "utm"
 
   binary "utm-mcp"
