@@ -86,7 +86,7 @@ M. ✅ 0.27.0 **Controls** — network mode, isolation and port forwards; clipbo
   testing across several VMs; optional OpenSSH route and persistent PowerShell sessions.
 - 🔴 Scroll, drag, hover, clipboard read: need new UTM commands.
 
-## 1.0
+## 1.0 ✅ 2026-11-28
 
-Signed and notarised with Ross's Developer ID, Homebrew tap formula, public repo (Ross said yes
-on 2026-11-27), README demo, GitHub release, MCP registry listing.
+Signed and notarised universal binary, Homebrew cask in RossNicholson/tap, public repo, GitHub
+release. Still to do: README demo (a short recording), MCP registry listing (needs an MCPB bundle).

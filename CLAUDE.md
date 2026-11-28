@@ -36,7 +36,9 @@ tools) without asking.
   that a quarantined copy gets the "Not Opened" dialog, so never run one straight away).
   Local notarising: the App Store Connect API key in the app-store-connect memory (NOTARY_KEY_P8,
   NOTARY_KEY_ID, NOTARY_ISSUER_ID); sign unsandboxed.
-- Waiting on Ross for 1.0: make the repo public, set the six release secrets on it (same as the
-  Mac apps), then bump to 1.0.0 + CHANGELOG and push tag v1.0.0. MCP registry needs an MCPB
-  bundle (it has no Homebrew package type): after 1.0. For fun later: Steam and a game on
-  Windows 11 Dev (needs Ross to sign in to Steam).
+- **1.0.0 RELEASED 2026-11-28**: repo public, the six release secrets set (P12_PASSWORD and
+  TAP_PUSH_TOKEN came from KeyBar via send_secret), tag v1.0.0 → CI signed, notarised, published
+  the GitHub release and added `Casks/utm-mcp.rb` to the tap. CI tests run on public pushes (Vision
+  tests run off the Swift pool: the 3-core runners deadlocked otherwise).
+- To release: bump `version` in main.swift + CHANGELOG entry, commit, push tag vX.Y.Z.
+- Next ideas: MCP registry (needs an MCPB bundle). Steam testing is Ross's own, not this project.
