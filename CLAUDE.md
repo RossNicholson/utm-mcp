@@ -4,8 +4,7 @@ Headless MCP server (Swift, stdio) that drives UTM 5.0.9+ through its AppleScrip
 (`/Applications/UTM.app/Contents/Resources/UTM.sdef`). **Read [docs/NOTES.md](docs/NOTES.md)
 first**: layout, how to test, and everything UTM and the guests do that isn't documented.
 
-Repo is PRIVATE. Ross OK'd 1.0 as public (MIT), with a Homebrew tap and signing, but ask him
-before making it public or releasing. Ross said (2026-11-27): keep building until everything
+Repo is PUBLIC (MIT) since 2026-11-28; releases go out through the Homebrew tap (cask utm-mcp). Ross said (2026-11-27): keep building until everything
 works, do anything with the VMs, install anything in them, accept licence terms (Windows, guest
 tools) without asking.
 
@@ -35,8 +34,8 @@ tools) without asking.
   `packaging/utm-mcp.rb` (cask draft, copied into the tap on first publish). A local run of
   0.27.0 notarised fine; Gatekeeper saw the ticket about 5 minutes after Apple accepted it (before
   that a quarantined copy gets the "Not Opened" dialog, so never run one straight away).
-  Local notarising: NOTARY_KEY_P8=~/.appstoreconnect/private_keys/AuthKey_52UJM4ZX2W.p8,
-  NOTARY_KEY_ID=52UJM4ZX2W, NOTARY_ISSUER_ID from the app-store-connect memory; sign unsandboxed.
+  Local notarising: the App Store Connect API key in the app-store-connect memory (NOTARY_KEY_P8,
+  NOTARY_KEY_ID, NOTARY_ISSUER_ID); sign unsandboxed.
 - Waiting on Ross for 1.0: make the repo public, set the six release secrets on it (same as the
   Mac apps), then bump to 1.0.0 + CHANGELOG and push tag v1.0.0. MCP registry needs an MCPB
   bundle (it has no Homebrew package type): after 1.0. For fun later: Steam and a game on
