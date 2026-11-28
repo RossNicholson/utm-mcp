@@ -1,0 +1,16 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.RossNicholson/utm-mcp",
+  "title": "UTM",
+  "description": "Lets Claude and other AI apps run and control UTM virtual machines on a Mac.",
+  "repository": { "url": "https://github.com/RossNicholson/utm-mcp", "source": "github" },
+  "version": "__VERSION__",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/RossNicholson/utm-mcp/releases/download/v__VERSION__/utm-mcp-__VERSION__.mcpb",
+      "fileSha256": "__SHA256__",
+      "transport": { "type": "stdio" }
+    }
+  ]
+}

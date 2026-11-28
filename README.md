@@ -42,9 +42,11 @@ claude mcp add --scope user utm -- "$(brew --prefix)/bin/utm-mcp"
 
 New Claude Code sessions pick it up. The first time, macOS asks whether your terminal may control UTM: say yes (or turn it on later in **System Settings → Privacy & Security → Automation**). Any other MCP app (Claude Desktop, Cursor, VS Code) can point at the same binary. Changes are in [CHANGELOG.md](CHANGELOG.md).
 
+**Claude Desktop:** download `utm-mcp-<version>.mcpb` from the [latest release](https://github.com/RossNicholson/utm-mcp/releases/latest) and open it. Claude Desktop installs it, and its settings page has the main options below. It's also listed in the [MCP registry](https://registry.modelcontextprotocol.io) as `io.github.RossNicholson/utm-mcp`.
+
 To build it yourself instead (Swift 6.1 or later): `git clone https://github.com/RossNicholson/utm-mcp.git && cd utm-mcp && make release`, then use `.build/release/utm-mcp`.
 
-Options go after the binary (`utm-mcp --help` lists them):
+Options go after the binary (`utm-mcp --help` lists them). The first four can also be set as environment variables: `UTM_MCP_READ_ONLY=true`, `UTM_MCP_PROTECT="VM 1, VM 2"`, `UTM_MCP_HOST_DIR`, `UTM_MCP_MAX_WAIT`.
 
 | Option | What it does |
 |---|---|

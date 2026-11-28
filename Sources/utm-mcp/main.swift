@@ -3,7 +3,7 @@ import Logging
 import MCP
 import UTMKit
 
-let version = "1.0.0"
+let version = "1.0.1"
 let utm = UTM()
 
 if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {

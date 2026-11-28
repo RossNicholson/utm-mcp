@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write   # proves to the MCP registry that this repo is publishing
 
 jobs:
   release:
@@ -90,3 +91,12 @@ jobs:
           else
             ./scripts/release.sh
           fi
+
+      - name: Publish to the MCP registry
+        if: ${{ github.event_name == 'push' || inputs.publish }}
+        run: |
+          set -euo pipefail
+          brew install mcp-publisher
+          mcp-publisher login github-oidc
+          cp build/server.json server.json
+          mcp-publisher publish

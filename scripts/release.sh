@@ -87,6 +87,18 @@ done
 SHA="$(shasum -a 256 "$ZIP" | awk '{print $1}')"
 step "Ready: $ZIP (sha256 $SHA)"
 
+step "Building the MCPB bundle (Claude Desktop and the MCP registry)"
+# The same signed, notarised binary, with a manifest whose tool list comes from the binary.
+MCPB_CLI="@anthropic-ai/mcpb@2.1.2"
+MCPB="build/utm-mcp-$VERSION.mcpb"
+python3 scripts/make-mcpb.py build/dist/utm-mcp "$VERSION" docs/icon.png build/mcpb || fail "couldn't stage the bundle"
+npx -y "$MCPB_CLI" validate build/mcpb/manifest.json || fail "bundle manifest isn't valid"
+rm -f "$MCPB"
+npx -y "$MCPB_CLI" pack build/mcpb "$MCPB" >/dev/null || fail "couldn't pack the bundle"
+MCPB_SHA="$(shasum -a 256 "$MCPB" | awk '{print $1}')"
+sed -e "s/__VERSION__/$VERSION/g" -e "s/__SHA256__/$MCPB_SHA/" packaging/server.json > build/server.json
+step "Ready: $MCPB (sha256 $MCPB_SHA) and build/server.json"
+
 if [[ "$PUBLISH" -eq 0 ]]; then
   echo "Not published (no --publish)."
   exit 0
@@ -95,9 +107,9 @@ fi
 step "Publishing v$VERSION to GitHub"
 NOTES="$(awk -v v="## $VERSION" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md)"
 if gh release view "v$VERSION" --repo "$GH_REPO" >/dev/null 2>&1; then
-  gh release upload "v$VERSION" "$ZIP" --repo "$GH_REPO" --clobber
+  gh release upload "v$VERSION" "$ZIP" "$MCPB" --repo "$GH_REPO" --clobber
 else
-  gh release create "v$VERSION" "$ZIP" --repo "$GH_REPO" --title "utm-mcp $VERSION" --notes "$NOTES"
+  gh release create "v$VERSION" "$ZIP" "$MCPB" --repo "$GH_REPO" --title "utm-mcp $VERSION" --notes "$NOTES"
 fi
 
 step "Updating the Homebrew tap"
@@ -118,6 +130,8 @@ step "Checking the published download"
 TMP="$(mktemp -d)"
 curl -sSL -o "$TMP/dl.zip" "https://github.com/$GH_REPO/releases/download/v$VERSION/utm-mcp-$VERSION.zip" || fail "couldn't download the release"
 [[ "$(shasum -a 256 "$TMP/dl.zip" | awk '{print $1}')" == "$SHA" ]] || fail "published zip doesn't match the cask's sha256"
+curl -sSL -o "$TMP/dl.mcpb" "https://github.com/$GH_REPO/releases/download/v$VERSION/utm-mcp-$VERSION.mcpb" || fail "couldn't download the bundle"
+[[ "$(shasum -a 256 "$TMP/dl.mcpb" | awk '{print $1}')" == "$MCPB_SHA" ]] || fail "published bundle doesn't match server.json's sha256"
 rm -rf "$TMP"
 
 step "Published utm-mcp $VERSION"
