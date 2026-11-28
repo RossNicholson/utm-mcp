@@ -2,6 +2,11 @@
 
 Every version so far is a pre-release, made and live-tested on real VMs on 27 and 28 November 2026.
 
+## 1.0.0
+
+- First public release: a signed, notarised universal binary (Apple silicon and Intel), installed with Homebrew (`brew install --cask rossnicholson/tap/utm-mcp`).
+- Everything from 0.2 to 0.27 below: VMs, snapshots and sandboxes, screens and input, guest commands and files, hands-off Windows and Linux installs, network controls, and the safety options.
+
 ## 0.27.0
 
 - `configure_vm` changes a QEMU VM's network: mode (shared, host, emulated, bridged), isolation from the Mac, port forwards, clipboard and folder sharing, or `lockdown` for all of them at once. `get_vm` shows them.

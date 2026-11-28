@@ -31,16 +31,18 @@
 
 ## Install
 
-You need macOS 14 or later, [UTM](https://mac.getutm.app) 5.0.9 or later (`brew install --cask utm`) and Swift 6.1 or later (Xcode 16.3+ or its Command Line Tools).
+You need macOS 14 or later and [UTM](https://mac.getutm.app) 5.0.9 or later. With [Homebrew](https://brew.sh):
 
 ```bash
-git clone https://github.com/RossNicholson/utm-mcp.git
-cd utm-mcp
-make release
-claude mcp add --scope user utm -- "$PWD/.build/release/utm-mcp"
+brew tap RossNicholson/tap
+brew trust --cask rossnicholson/tap/utm-mcp
+brew install --cask utm-mcp
+claude mcp add --scope user utm -- "$(brew --prefix)/bin/utm-mcp"
 ```
 
-New Claude Code sessions pick it up. The first time, macOS asks whether your terminal may control UTM: say yes (or turn it on later in **System Settings → Privacy & Security → Automation**). Any other MCP app (Claude Desktop, Cursor, VS Code) can point at the same binary. A Homebrew install comes with 1.0; changes are in [CHANGELOG.md](CHANGELOG.md).
+New Claude Code sessions pick it up. The first time, macOS asks whether your terminal may control UTM: say yes (or turn it on later in **System Settings → Privacy & Security → Automation**). Any other MCP app (Claude Desktop, Cursor, VS Code) can point at the same binary. Changes are in [CHANGELOG.md](CHANGELOG.md).
+
+To build it yourself instead (Swift 6.1 or later): `git clone https://github.com/RossNicholson/utm-mcp.git && cd utm-mcp && make release`, then use `.build/release/utm-mcp`.
 
 Options go after the binary (`utm-mcp --help` lists them):
 
