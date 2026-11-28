@@ -2,7 +2,7 @@
 
 Every version so far is a pre-release, made and live-tested on real VMs on 27 and 28 November 2026.
 
-## Unreleased
+## 1.1.0
 
 - macOS guests on Apple Virtualization. They have no guest agent, so utm-mcp reaches them over SSH with its own key and passwordless sudo.
 - `create_vm os macos` downloads macOS from Apple (checked and cached), installs it and sets it up hands-off: an administrator account, automatic login and Remote Login, ready in about 15 minutes. `install_guest_tools` sets up SSH access for a Mac VM made by hand.
