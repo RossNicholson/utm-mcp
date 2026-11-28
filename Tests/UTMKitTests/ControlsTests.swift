@@ -50,3 +50,22 @@ import Testing
     #expect(throws: ScriptError.self) { try p.check("run_command", on: scratch) }
     #expect(Policy().logFile == Policy.defaultLogFile)
 }
+
+@Test func optionsCanComeFromTheEnvironment() throws {
+    let p = try Policy.parse([], environment: [
+        "UTM_MCP_READ_ONLY": "true", "UTM_MCP_PROTECT": "Windows 11 Dev, Scratch\nOther",
+        "UTM_MCP_HOST_DIR": "/Volumes/T7/VMs", "UTM_MCP_MAX_WAIT": "50.0",
+    ])
+    #expect(p.readOnly)
+    #expect(p.protected == ["Windows 11 Dev", "Scratch", "Other"])
+    #expect(p.hostDirs == ["/Volumes/T7/VMs"])
+    #expect(p.maxWait == 50)
+    // Unfilled bundle settings and "off" values change nothing; the command line wins.
+    let q = try Policy.parse(["--max-wait", "30"], environment: [
+        "UTM_MCP_READ_ONLY": "false", "UTM_MCP_PROTECT": "${user_config.protect}", "UTM_MCP_HOST_DIR": "", "UTM_MCP_MAX_WAIT": "50",
+    ])
+    #expect(!q.readOnly && q.protected.isEmpty && q.hostDirs.isEmpty && q.maxWait == 30)
+    #expect(try Policy.parse([], environment: ["UTM_MCP_MAX_WAIT": "0"]).maxWait == nil)
+    #expect(throws: (any Error).self) { try Policy.parse([], environment: ["UTM_MCP_READ_ONLY": "maybe"]) }
+    #expect(throws: (any Error).self) { try Policy.parse([], environment: ["UTM_MCP_MAX_WAIT": "2"]) }
+}

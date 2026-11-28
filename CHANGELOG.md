@@ -2,6 +2,11 @@
 
 Every version so far is a pre-release, made and live-tested on real VMs on 27 and 28 November 2026.
 
+## Unreleased
+
+- The options can also be set in the environment (`UTM_MCP_READ_ONLY`, `UTM_MCP_PROTECT`, `UTM_MCP_HOST_DIR`, `UTM_MCP_MAX_WAIT`), for hosts that pass settings that way.
+- An MCPB bundle manifest (`packaging/mcpb`) and `scripts/make-mcpb.py`, which fills in the version and tool list from the binary.
+
 ## 1.0.0
 
 - First public release: a signed, notarised universal binary (Apple silicon and Intel), installed with Homebrew (`brew install --cask rossnicholson/tap/utm-mcp`).

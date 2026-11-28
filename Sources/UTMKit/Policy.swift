@@ -89,6 +89,10 @@ public struct Policy: Equatable, Sendable {
                              Default ~/Library/Logs/utm-mcp/activity.jsonl.
           --no-log           Keep no activity log.
           --version          Print the version.
+
+        The first four can also be set in the environment, which adds to the command line:
+        UTM_MCP_READ_ONLY=true, UTM_MCP_PROTECT="VM 1, VM 2", UTM_MCP_HOST_DIR=FOLDER,
+        UTM_MCP_MAX_WAIT=SECONDS (0 for none).
           --help             Print this.
 
         Environment: UTM_MCP_CACHE  folder for downloaded cloud images (default ~/Library/Caches/utm-mcp).
@@ -168,6 +172,40 @@ public struct Policy: Equatable, Sendable {
         let names = Set(text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
         if let bad = names.first(where: { !allTools.contains($0) }) { throw ParseError.unknownTool(bad) }
         return names
+    }
+
+    /// The options as environment variables, for hosts that set those more easily than
+    /// arguments (an MCPB bundle's settings in Claude Desktop). They add to the command line;
+    /// --max-wait on the command line wins. Unset, empty or unfilled ("${...}") values are ignored.
+    public static let environmentNames = ["UTM_MCP_READ_ONLY", "UTM_MCP_PROTECT", "UTM_MCP_HOST_DIR", "UTM_MCP_MAX_WAIT"]
+
+    public static func parse(_ arguments: [String], environment: [String: String]) throws -> Policy {
+        var policy = try parse(arguments)
+        func get(_ name: String) -> String? {
+            guard let raw = environment[name]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty, !raw.hasPrefix("${") else { return nil }
+            return raw
+        }
+        if let text = get("UTM_MCP_READ_ONLY") {
+            switch text.lowercased() {
+            case "true", "1", "yes", "on": policy.readOnly = true
+            case "false", "0", "no", "off": break
+            default: throw ParseError.badValue("UTM_MCP_READ_ONLY", text)
+            }
+        }
+        if let text = get("UTM_MCP_PROTECT") {
+            policy.protected += text.split(whereSeparator: { $0 == "," || $0.isNewline })
+                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        if let text = get("UTM_MCP_HOST_DIR") {
+            policy.hostDirs += text.split(whereSeparator: \.isNewline).map { standardise(String($0)) }
+        }
+        if let text = get("UTM_MCP_MAX_WAIT"), policy.maxWait == nil {
+            // Number settings can arrive as "50" or "50.0"; 0 means no limit.
+            guard let n = Double(text), n.rounded() == n else { throw ParseError.badValue("UTM_MCP_MAX_WAIT", text) }
+            if n != 0 { policy.maxWait = try seconds(String(Int(n)), "UTM_MCP_MAX_WAIT") }
+        }
+        return policy
     }
 
     private static func seconds(_ text: String, _ flag: String) throws -> Int {

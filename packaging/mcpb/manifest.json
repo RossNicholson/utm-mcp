@@ -1,0 +1,64 @@
+{
+  "manifest_version": "0.3",
+  "name": "utm-mcp",
+  "display_name": "UTM",
+  "version": "__VERSION__",
+  "description": "Lets Claude run and control UTM virtual machines: start them, see their screens, type and click, run commands, and roll back.",
+  "long_description": "utm-mcp drives [UTM](https://mac.getutm.app) on your Mac. Claude can create Windows 11, Ubuntu, Debian and Fedora VMs hands-off, start and stop them, take screenshots and read the text on them, type and click, run commands and copy files inside the guest, install apps, and try anything in a sandbox that rolls back afterwards. Needs UTM 5.0.9 or later.",
+  "author": { "name": "Ross Nicholson", "url": "https://github.com/RossNicholson" },
+  "repository": { "type": "git", "url": "https://github.com/RossNicholson/utm-mcp" },
+  "homepage": "https://github.com/RossNicholson/utm-mcp",
+  "documentation": "https://github.com/RossNicholson/utm-mcp#readme",
+  "support": "https://github.com/RossNicholson/utm-mcp/issues",
+  "icon": "icon.png",
+  "license": "MIT",
+  "keywords": ["utm", "virtual machines", "vm", "qemu", "windows", "linux", "testing", "sandbox"],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/utm-mcp",
+    "mcp_config": {
+      "command": "${__dirname}/server/utm-mcp",
+      "args": [],
+      "env": {
+        "UTM_MCP_READ_ONLY": "${user_config.read_only}",
+        "UTM_MCP_PROTECT": "${user_config.protect}",
+        "UTM_MCP_HOST_DIR": "${user_config.host_dir}",
+        "UTM_MCP_MAX_WAIT": "${user_config.max_wait}"
+      }
+    }
+  },
+  "user_config": {
+    "read_only": {
+      "type": "boolean",
+      "title": "Read-only",
+      "description": "Only the tools that look (lists, screenshots, screen text) for every VM.",
+      "default": false,
+      "required": false
+    },
+    "protect": {
+      "type": "string",
+      "title": "Protected VMs",
+      "description": "VM names or UUIDs, separated by commas, that can be looked at, started, snapshotted and cloned, but get no input, commands or changes.",
+      "default": "",
+      "required": false
+    },
+    "host_dir": {
+      "type": "directory",
+      "title": "Folder for Mac files",
+      "description": "If set, files are only copied to and from the Mac inside this folder.",
+      "required": false
+    },
+    "max_wait": {
+      "type": "number",
+      "title": "Longest wait (seconds)",
+      "description": "Calls return within about this long, so the app doesn't give up on them; long jobs say how to carry on. 0 for no limit.",
+      "default": 50,
+      "min": 0,
+      "max": 3600,
+      "required": false
+    }
+  },
+  "tools": [],
+  "compatibility": { "platforms": ["darwin"] },
+  "privacy_policies": ["https://github.com/RossNicholson/utm-mcp#privacy"]
+}

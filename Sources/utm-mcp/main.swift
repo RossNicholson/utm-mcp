@@ -18,7 +18,7 @@ if CommandLine.arguments.contains("--version") {
 /// --protect, --read-only and --host-dir, fixed for the life of the process so Claude can't change them.
 let policy: Policy = {
     do {
-        return try Policy.parse(Array(CommandLine.arguments.dropFirst()))
+        return try Policy.parse(Array(CommandLine.arguments.dropFirst()), environment: ProcessInfo.processInfo.environment)
     } catch {
         FileHandle.standardError.write(Data("utm-mcp: \(error)\n".utf8))
         exit(2)
